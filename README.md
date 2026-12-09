@@ -24,7 +24,7 @@ py -3.13 -m venv .venv
 
 ## 使用真实模型或中转站
 
-直连 OpenAI 时，需要你自己的 OpenAI API 密钥。使用中转站时，`OPENAI_API_KEY` 填该中转站提供的 API 密钥，`OPENAI_BASE_URL` 填其 API 根地址，`OPENAI_MODEL` 填该站支持的模型 ID。以下示例只展示配置位置，示例地址的真实接口能力尚未验证。只在本机终端设置密钥，不要发到聊天中：
+直连 OpenAI 时，需要你自己的 OpenAI API 密钥。使用中转站时，`OPENAI_API_KEY` 填该中转站提供的 API 密钥，`OPENAI_BASE_URL` 填其 API 根地址，`OPENAI_MODEL` 填该站支持的模型 ID。本项目已在 MicuAPI 上实测 Responses API 工具调用。只在本机配置密钥，不要发到聊天中：
 
 ```powershell
 $env:OPENAI_BASE_URL = 'https://www.micuapi.ai/v1'
@@ -34,7 +34,7 @@ $env:OPENAI_MODEL = '<中转站支持的模型 ID>'
 .\.venv\Scripts\python.exe -m comm_board_agent run --project usb-ttl-demo --prompt '读取 EDA 状态，并计算 9600 baud、8N1 的一帧时长'
 ```
 
-直连 OpenAI 时不设置 `OPENAI_BASE_URL` 即可；`OPENAI_MODEL` 可按账户可用模型更改。当前默认模型 `gpt-4.1-mini` 尚未通过本账户实测。运行程序所需的 API 密钥和 Codex 登录或中转站配置是两回事，程序不会自动读取 Codex 的凭据。中转站必须兼容 **Responses API** 的 `/v1/responses`、函数工具调用与结果回传；仅兼容 `/v1/chat/completions` 的站点目前不能直接运行这个适配器。模型 ID、计费与接口支持情况以中转站文档和实际测试为准。
+直连 OpenAI 时不设置 `OPENAI_BASE_URL` 即可；`OPENAI_MODEL` 可按账户可用模型更改。程序不会自动读取 Codex 的凭据。中转站必须兼容 **Responses API** 的 `/v1/responses`、函数工具调用与结果回传；仅兼容 `/v1/chat/completions` 的站点目前不能直接运行这个适配器。其他站点和模型仍需分别验证。
 
 恢复已有任务时省略 `--prompt`；增加新要求时再次提供 `--prompt`。`status --project usb-ttl-demo` 查看保存的状态。状态位于 `.agent-data/projects/agent.sqlite3`，该目录被 `.gitignore` 排除。
 
