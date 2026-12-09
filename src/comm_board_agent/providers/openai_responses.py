@@ -15,6 +15,10 @@ SYSTEM_INSTRUCTIONS = (
     "Report only actual tool results. EDA status is not a schematic or hardware test. "
     "Use tools for exact calculations or EDA status. Ask for missing board requirements. "
     "Never claim a PCB, ERC/DRC, or physical measurement passed without evidence."
+    "For USB-to-UART board requests, call propose_usb_uart_requirements for parameters explicitly"
+    " stated by the user. Never invent a voltage, power budget, connector, or chip specification."
+    " Proposals require explicit user confirmation; report missing and conflicting parameters."
+    " USB powering the adapter does not imply that the adapter powers the target device."
 )
 
 
@@ -50,7 +54,6 @@ class OpenAIResponsesProvider:
             input=input_items,
             tools=tools,
             tool_choice="auto",
-            max_output_tokens=1200,
         )
         raw = response.model_dump(mode="json", exclude_none=True)
         return {

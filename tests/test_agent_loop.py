@@ -99,6 +99,29 @@ def test_limit_saves_suspended_state(tmp_path) -> None:
     assert any(event["event_type"] == "limit_reached" for event in store.events("limited"))
 
 
+def test_default_run_continues_after_previous_soft_token_threshold(tmp_path) -> None:
+    first = tool_response()
+    first["usage"] = {"input_tokens": 25_000, "output_tokens": 50}
+    provider = ScriptedProvider([first, final_response()])
+    store = ProjectStore(tmp_path)
+    state = AgentRuntime(provider, registry(), store).run("no-default-limit", "计算")
+    assert state.status is RunStatus.COMPLETED
+    assert state.steps == 2
+    assert state.input_tokens + state.output_tokens > 20_000
+    assert not any(event["event_type"] == "limit_reached" for event in store.events("no-default-limit"))
+
+
+def test_explicit_token_limit_still_pauses_before_next_model_request(tmp_path) -> None:
+    first = tool_response()
+    first["usage"] = {"input_tokens": 25_000, "output_tokens": 50}
+    provider = ScriptedProvider([first, final_response()])
+    store = ProjectStore(tmp_path)
+    state = AgentRuntime(provider, registry(), store, RunLimits(max_total_tokens=20_000)).run("opt-in-limit", "计算")
+    assert state.status is RunStatus.SUSPENDED
+    assert len(provider.inputs) == 1
+    assert any(event["event_type"] == "limit_reached" for event in store.events("opt-in-limit"))
+
+
 def test_completed_snapshot_does_not_repeat_model_request(tmp_path) -> None:
     store = ProjectStore(tmp_path)
     provider = ScriptedProvider([final_response()])

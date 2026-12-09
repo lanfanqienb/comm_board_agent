@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 from comm_board_agent.eda.cli_adapter import EdaCliAdapter, EdaCliInstallation
 from comm_board_agent.providers.openai_responses import OpenAIResponsesProvider
+from comm_board_agent.requirements.service import RequirementsService
 from comm_board_agent.runtime.agent_loop import AgentRuntime, RunLimits
 from comm_board_agent.state.store import ProjectStore
 from comm_board_agent.tools.builtin import make_registry
@@ -62,9 +63,19 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="直接调用模型 API 并运行 Agent")
     run_parser.add_argument("--project", required=True)
     run_parser.add_argument("--prompt", help="新任务或追加用户输入；恢复已有任务时可省略")
-    run_parser.add_argument("--max-steps", type=int, default=8)
+    run_parser.add_argument("--max-steps", type=int, help="可选：单次运行的模型请求次数上限")
+    run_parser.add_argument("--max-seconds", type=float, help="可选：单次运行时长上限")
+    run_parser.add_argument("--max-tokens", type=int, help="可选：单次运行的报告 token 用量软上限")
+    run_parser.add_argument("--mode", choices=("general", "requirements"), default="general",
+                            help="requirements 模式只提供需求与计算工具")
     status_parser = subparsers.add_parser("status", help="查看保存的项目状态")
     status_parser.add_argument("--project", required=True)
+    requirements_parser = subparsers.add_parser("requirements", help="查看 USB-UART 需求和待确认参数")
+    requirements_parser.add_argument("--project", required=True)
+    confirm_parser = subparsers.add_parser("confirm-requirement", help="由用户确认或修改一项需求")
+    confirm_parser.add_argument("--project", required=True)
+    confirm_parser.add_argument("--field", required=True)
+    confirm_parser.add_argument("--value", help="JSON 值，例如 3.3、true 或 type_c；不填则确认现有提案")
     return parser
 
 
@@ -90,19 +101,42 @@ def main(argv: list[str] | None = None) -> int:
         state = ProjectStore(DATA_ROOT).load(args.project)
         print(json.dumps(state.model_dump(mode="json", exclude={"conversation"}), ensure_ascii=False, indent=2))
         return 0
+    if args.command == "requirements":
+        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).show()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "confirm-requirement":
+        value = None
+        if args.value is not None:
+            try:
+                value = json.loads(args.value)
+            except json.JSONDecodeError:
+                value = args.value
+        try:
+            result = RequirementsService(ProjectStore(DATA_ROOT), args.project).confirm(args.field, value)
+        except (ValueError, TypeError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
     if args.command == "run":
         if not os.getenv("OPENAI_API_KEY"):
             print("缺少 OPENAI_API_KEY。请在本机环境变量中配置；不要在聊天中发送密钥。", file=sys.stderr)
             return 2
-        if args.max_steps < 1:
-            print("--max-steps 必须大于零", file=sys.stderr)
-            return 2
+        for option in ("max_steps", "max_seconds", "max_tokens"):
+            value = getattr(args, option)
+            if value is not None and value <= 0:
+                print(f"--{option.replace('_', '-')} 必须大于零", file=sys.stderr)
+                return 2
         try:
+            project_store = ProjectStore(DATA_ROOT)
             runtime = AgentRuntime(
                 OpenAIResponsesProvider(),
-                make_registry(_eda()),
-                ProjectStore(DATA_ROOT),
-                RunLimits(max_steps=args.max_steps),
+                make_registry(_eda(), RequirementsService(project_store, args.project),
+                              include_eda=args.mode == "general"),
+                project_store,
+                RunLimits(max_steps=args.max_steps, max_seconds=args.max_seconds,
+                          max_total_tokens=args.max_tokens),
             )
             state = runtime.run(args.project, args.prompt)
         except ValueError as exc:

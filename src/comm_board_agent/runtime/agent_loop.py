@@ -14,9 +14,9 @@ from comm_board_agent.tools.registry import ToolRegistry
 
 @dataclass(frozen=True)
 class RunLimits:
-    max_steps: int = 8
-    max_seconds: float = 90
-    max_total_tokens: int = 20_000
+    max_steps: int | None = None
+    max_seconds: float | None = None
+    max_total_tokens: int | None = None
 
 
 class AgentRuntime:
@@ -59,9 +59,11 @@ class AgentRuntime:
                     })
                     self.store.save(state, "tool_result", {"call_id": call_id, "tool": call.get("name"), "result": result})
                 continue
-            if (run_steps >= self.limits.max_steps or
-                state.input_tokens + state.output_tokens - starting_tokens >= self.limits.max_total_tokens or
-                time.monotonic() - started >= self.limits.max_seconds):
+            if ((self.limits.max_steps is not None and run_steps >= self.limits.max_steps) or
+                (self.limits.max_total_tokens is not None and
+                 state.input_tokens + state.output_tokens - starting_tokens >= self.limits.max_total_tokens) or
+                (self.limits.max_seconds is not None and
+                 time.monotonic() - started >= self.limits.max_seconds)):
                 state.status = RunStatus.SUSPENDED
                 self.store.save(state, "limit_reached", {"steps": state.steps, "tokens": state.input_tokens + state.output_tokens})
                 return state
@@ -85,6 +87,13 @@ class AgentRuntime:
             if not has_pending_calls:
                 state.final_text = response.get("output_text") or None
                 state.status = RunStatus.COMPLETED if state.last_response_status == "completed" else RunStatus.SUSPENDED
+                requirements = self.store.load_requirements(project_id)
+                if requirements.revision:
+                    from comm_board_agent.requirements.models import summarize_requirements
+
+                    summary = summarize_requirements(requirements)
+                    state.phase = "requirements_analysis"
+                    state.pending_questions = [*summary["unanswered"], *summary["conflicts"]]
             self.store.save(state, "model_response", {
                 "response_id": state.response_id,
                 "model": state.model,

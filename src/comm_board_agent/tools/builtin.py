@@ -8,6 +8,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from comm_board_agent.eda.cli_adapter import EdaCliAdapter
+from comm_board_agent.requirements.models import UsbUartPatch
+from comm_board_agent.requirements.service import RequirementsService
 from comm_board_agent.tools.registry import ToolDefinition, ToolRegistry
 
 
@@ -47,7 +49,8 @@ def calculate_uart_frame(data: UartFrameInput) -> dict[str, Any]:
     }
 
 
-def make_registry(eda: EdaCliAdapter) -> ToolRegistry:
+def make_registry(eda: EdaCliAdapter, requirements: RequirementsService | None = None,
+                  *, include_eda: bool = True) -> ToolRegistry:
     registry = ToolRegistry()
     registry.register(ToolDefinition(
         name="calculate_uart_frame",
@@ -55,22 +58,36 @@ def make_registry(eda: EdaCliAdapter) -> ToolRegistry:
         parameters=UartFrameInput,
         handler=calculate_uart_frame,
     ))
-    registry.register(ToolDefinition(
-        name="read_eda_environment",
-        description="Read JLCEDA desktop CLI bridge, run mode and open session metadata; makes no edits",
-        parameters=NoArguments,
-        handler=lambda _args: eda.read_environment(),
-    ))
-    registry.register(ToolDefinition(
-        name="read_eda_project_component",
-        description="Read one real component by designator from the sole open JLCEDA schematic project; makes no edits",
-        parameters=ComponentReadInput,
-        handler=lambda args: eda.read_open_project_component(args.designator),
-    ))
-    registry.register(ToolDefinition(
-        name="read_eda_connectivity",
-        description="Read a compact schematic netlist and PCB component/net counts from the sole open JLCEDA project; makes no edits",
-        parameters=NoArguments,
-        handler=lambda _args: eda.read_open_project_connectivity(),
-    ))
+    if include_eda:
+        registry.register(ToolDefinition(
+            name="read_eda_environment",
+            description="Read JLCEDA desktop CLI bridge, run mode and open session metadata; makes no edits",
+            parameters=NoArguments,
+            handler=lambda _args: eda.read_environment(),
+        ))
+        registry.register(ToolDefinition(
+            name="read_eda_project_component",
+            description="Read one real component by designator from the sole open JLCEDA schematic project; makes no edits",
+            parameters=ComponentReadInput,
+            handler=lambda args: eda.read_open_project_component(args.designator),
+        ))
+        registry.register(ToolDefinition(
+            name="read_eda_connectivity",
+            description="Read a compact schematic netlist and PCB component/net counts from the sole open JLCEDA project; makes no edits",
+            parameters=NoArguments,
+            handler=lambda _args: eda.read_open_project_connectivity(),
+        ))
+    if requirements is not None:
+        registry.register(ToolDefinition(
+            name="propose_usb_uart_requirements",
+            description="Extract only explicitly stated USB-UART board requirements from the user's words. Values are proposals until the user confirms them. Omit unknown fields.",
+            parameters=UsbUartPatch,
+            handler=requirements.propose,
+        ))
+        registry.register(ToolDefinition(
+            name="read_usb_uart_requirements",
+            description="Read saved USB-UART requirements, unanswered questions and voltage conflicts",
+            parameters=NoArguments,
+            handler=lambda _args: {"ok": True, **requirements.show()},
+        ))
     return registry
