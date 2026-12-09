@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "comm-board-agent"
+version = "0.1.0"
+description = "通信接口板设计验证与改版 Agent"
+readme = "README.md"
+requires-python = ">=3.13,<3.15"
+dependencies = [
+  "openai>=2,<3",
+  "pydantic>=2.10,<3",
+  "python-dotenv>=1,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9,<10"]
+hardware = ["pyserial>=3.5,<4"]
+
+[project.scripts]
+comm-board-agent = "comm_board_agent.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/comm_board_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
