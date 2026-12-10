@@ -50,6 +50,16 @@ def test_voltage_conflict_and_power_requirements_block_design(tmp_path) -> None:
     assert not result["ready_for_design"]
 
 
+def test_default_baud_is_not_mistaken_for_maximum(tmp_path) -> None:
+    service = RequirementsService(ProjectStore(tmp_path), "baud")
+    result = service.confirm("default_baud_rate", 115200)
+    assert result["fields"]["default_baud_rate"]["value"] == 115200
+    assert "max_baud_rate" in result["unanswered"]
+    assert not result["ready_for_design"]
+    conflict = service.confirm("max_baud_rate", 9600)
+    assert "Default baud rate exceeds requested maximum baud rate" in conflict["conflicts"]
+
+
 def test_model_tool_writes_proposal_only(tmp_path) -> None:
     service = RequirementsService(ProjectStore(tmp_path), "tool")
     registry = make_registry(NoEda(), service)

@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 from comm_board_agent.eda.cli_adapter import EdaCliAdapter, EdaCliInstallation
 from comm_board_agent.providers.openai_responses import OpenAIResponsesProvider
+from comm_board_agent.reporting.history import history_entries
 from comm_board_agent.requirements.service import RequirementsService
 from comm_board_agent.runtime.agent_loop import AgentRuntime, RunLimits
 from comm_board_agent.state.store import ProjectStore
@@ -70,6 +71,12 @@ def build_parser() -> argparse.ArgumentParser:
                             help="requirements 模式只提供需求与计算工具")
     status_parser = subparsers.add_parser("status", help="查看保存的项目状态")
     status_parser.add_argument("--project", required=True)
+    history_parser = subparsers.add_parser("history", help="查看用户输入、模型回复与工具调用记录")
+    history_parser.add_argument("--project", required=True)
+    history_parser.add_argument("--json", action="store_true", help="输出经过过滤的 JSON")
+    chat_parser = subparsers.add_parser("chat", help="与独立 Agent 连续对话；输入 /exit 退出")
+    chat_parser.add_argument("--project", required=True)
+    chat_parser.add_argument("--mode", choices=("general", "requirements"), default="requirements")
     requirements_parser = subparsers.add_parser("requirements", help="查看 USB-UART 需求和待确认参数")
     requirements_parser.add_argument("--project", required=True)
     confirm_parser = subparsers.add_parser("confirm-requirement", help="由用户确认或修改一项需求")
@@ -101,6 +108,28 @@ def main(argv: list[str] | None = None) -> int:
         state = ProjectStore(DATA_ROOT).load(args.project)
         print(json.dumps(state.model_dump(mode="json", exclude={"conversation"}), ensure_ascii=False, indent=2))
         return 0
+    if args.command == "history":
+        entries = history_entries(ProjectStore(DATA_ROOT), args.project)
+        if args.json:
+            print(json.dumps(entries, ensure_ascii=False, indent=2))
+        else:
+            for entry in entries:
+                kind = entry["type"]
+                if kind == "user_prompt":
+                    detail = entry["text"]
+                elif kind == "model_response":
+                    detail = entry["text"] or "[模型请求工具或未返回文本]"
+                    for call in entry["tool_calls"]:
+                        detail += f"\n  调用工具：{call['tool']} ({call['call_id']})"
+                    if entry["usage"]:
+                        detail += f"\n  用量：{entry['usage']}"
+                elif kind == "tool_result":
+                    detail = f"{entry['tool']}: {json.dumps(entry['result'], ensure_ascii=False)}"
+                else:
+                    detail = json.dumps({key: value for key, value in entry.items()
+                                         if key not in {"time", "type"}}, ensure_ascii=False)
+                print(f"[{entry['time']}] {kind}: {detail}")
+        return 0
     if args.command == "requirements":
         result = RequirementsService(ProjectStore(DATA_ROOT), args.project).show()
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -119,11 +148,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    if args.command == "run":
+    if args.command in {"run", "chat"}:
         if not os.getenv("OPENAI_API_KEY"):
             print("缺少 OPENAI_API_KEY。请在本机环境变量中配置；不要在聊天中发送密钥。", file=sys.stderr)
             return 2
-        for option in ("max_steps", "max_seconds", "max_tokens"):
+        for option in ("max_steps", "max_seconds", "max_tokens") if args.command == "run" else ():
             value = getattr(args, option)
             if value is not None and value <= 0:
                 print(f"--{option.replace('_', '-')} 必须大于零", file=sys.stderr)
@@ -135,9 +164,27 @@ def main(argv: list[str] | None = None) -> int:
                 make_registry(_eda(), RequirementsService(project_store, args.project),
                               include_eda=args.mode == "general"),
                 project_store,
-                RunLimits(max_steps=args.max_steps, max_seconds=args.max_seconds,
-                          max_total_tokens=args.max_tokens),
+                RunLimits(max_steps=getattr(args, "max_steps", None),
+                          max_seconds=getattr(args, "max_seconds", None),
+                          max_total_tokens=getattr(args, "max_tokens", None)),
             )
+            if args.command == "chat":
+                print("输入内容并按回车发送；/exit 退出。记录可用 history 命令查看。")
+                while True:
+                    try:
+                        prompt = input("你> ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        print()
+                        return 0
+                    if prompt == "/exit":
+                        return 0
+                    if not prompt:
+                        continue
+                    state = runtime.run(args.project, prompt)
+                    print(f"Agent> {state.final_text or '[暂无最终回复，请查看 history]'}")
+                    if state.status != "completed":
+                        print(f"本轮状态：{state.status}；请查看 history 后重试或恢复。")
+
             state = runtime.run(args.project, args.prompt)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)

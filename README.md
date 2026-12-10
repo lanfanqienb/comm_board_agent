@@ -6,7 +6,7 @@
 
 模型→工具→结果回传已通过真实中转站验证；已从打开的 EDA 工程读取 `U23` 器件信息和 PCB 网络摘要。阶段 1 的当前最小范围已验收，后续安排见 [分阶段开发计划](docs/development-plan.md)。
 
-阶段 2 的 USB-UART 需求模型、提案、确认和冲突检查已开始开发；当前进展与未决条件见 [阶段 2 工作记录](docs/usb-uart-stage2.md)。
+阶段 2 的 USB-UART 需求模型、提案、确认和冲突检查已开始开发；已增加连续对话 `chat` 与运行记录 `history`。用户确认的第一组参数、当前进展与未决条件见 [阶段 2 工作记录](docs/usb-uart-stage2.md) 和 [对话与记录说明](docs/stage2-chat-and-history.md)。
 
 ## 安装与本地检查
 

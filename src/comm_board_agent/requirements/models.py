@@ -17,6 +17,7 @@ class UsbUartPatch(BaseModel):
     target_power_from_usb: bool | None = None
     target_power_voltage_v: Literal[3.3, 5.0] | None = None
     target_power_current_ma: int | None = Field(default=None, ge=1, le=1000)
+    default_baud_rate: int | None = Field(default=None, ge=300, le=12_000_000)
     max_baud_rate: int | None = Field(default=None, ge=300, le=12_000_000)
     channel_count: int | None = Field(default=None, ge=1, le=8)
     uart_connector: str | None = Field(default=None, min_length=2, max_length=80)
@@ -47,7 +48,7 @@ class UsbUartRequirements(BaseModel):
 
 CORE_FIELDS = (
     "usb_connector", "board_power_source", "uart_logic_voltage_v", "target_power_from_usb",
-    "max_baud_rate", "channel_count",
+    "default_baud_rate", "max_baud_rate", "channel_count",
 )
 
 
@@ -63,6 +64,9 @@ def summarize_requirements(snapshot: UsbUartRequirements) -> dict[str, Any]:
         conflicts.append("UART logic voltage differs from target device voltage; confirm level shifting or revise the requirement")
     if confirmed.get("target_power_from_usb") is True and confirmed.get("target_power_current_ma", 0) > 500:
         conflicts.append("Requested target current exceeds 500 mA; USB power budget and negotiation need separate review")
+    if (confirmed.get("default_baud_rate") is not None and confirmed.get("max_baud_rate") is not None
+            and confirmed["default_baud_rate"] > confirmed["max_baud_rate"]):
+        conflicts.append("Default baud rate exceeds requested maximum baud rate")
     return {
         "project_id": snapshot.project_id,
         "revision": snapshot.revision,
