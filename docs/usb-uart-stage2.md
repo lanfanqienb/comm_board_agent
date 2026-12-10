@@ -29,7 +29,7 @@
 | 固定 3.3 V UART 输出 | 目标设备是否接受 3.3 V；是否需目标供电 | USB-UART 芯片电源/IO 规格、Type-C 接口接法、保护与驱动 |
 | 可选 3.3 V / 5 V UART 输出 | 是否确实需要兼容两类目标设备；如何避免误拨与过压 | 芯片 IO 容限、电平转换器资料、接口标识与防错设计 |
 
-器件候选先记录为 **待核验**：WCH CH340 系列与 Silicon Labs CP2102N。WCH 官方下载入口 `https://www.wch.cn/downloads/CH340DS1_PDF.html` 本机可访问，但返回动态网页外壳，尚未取得数据手册正文；Silicon Labs 官方数据手册入口 `https://www.silabs.com/documents/public/data-sheets/cp2102n-datasheet.pdf` 在本机返回 HTTP 403。此时不能声称已核实引脚、供电、最高速率、封装、驱动或现货价格，也不能据此选定芯片。下一步需要取得可核查的数据手册、核对嘉立创 EDA 器件库与供应信息，再填写有依据的方案比较。
+器件候选为 WCH CH340C、CH343C 与 Silicon Labs CP2102N。已从 WCH 官方接口读取前两者对应手册的版本和上传日期，但正文下载仍失败；Silicon Labs 官方 PDF 在本机返回 HTTP 403。已核实事实、尝试路径与比较边界见 [器件资料核验记录](usb-uart-component-evidence.md)。引脚、供电、最高速率、封装、驱动与现货价格仍未核实，因此尚不能选定芯片。
 
 ## 如何运行与验收当前软件成果
 
