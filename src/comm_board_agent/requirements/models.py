@@ -17,6 +17,7 @@ class UsbUartPatch(BaseModel):
     target_power_from_usb: bool | None = None
     target_power_voltage_v: Literal[3.3, 5.0] | None = None
     target_power_current_ma: int | None = Field(default=None, ge=1, le=1000)
+    target_device_description: str | None = Field(default=None, min_length=2, max_length=120)
     default_baud_rate: int | None = Field(default=None, ge=300, le=12_000_000)
     max_baud_rate: int | None = Field(default=None, ge=300, le=12_000_000)
     channel_count: int | None = Field(default=None, ge=1, le=8)
@@ -36,7 +37,7 @@ class UsbUartPatch(BaseModel):
 class RequirementEntry(BaseModel):
     value: Any
     status: Literal["proposed", "confirmed"]
-    source: Literal["model", "user"]
+    source: Literal["model", "user", "engineering"]
 
 
 class UsbUartRequirements(BaseModel):

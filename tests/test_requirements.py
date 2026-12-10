@@ -60,6 +60,28 @@ def test_default_baud_is_not_mistaken_for_maximum(tmp_path) -> None:
     assert "Default baud rate exceeds requested maximum baud rate" in conflict["conflicts"]
 
 
+def test_target_description_and_current_proposal_survive_restart(tmp_path) -> None:
+    service = RequirementsService(ProjectStore(tmp_path), "stm32")
+    service.confirm("target_device_description", "STM32 minimum system board")
+    service.confirm("target_power_from_usb", True)
+    service.confirm("target_power_voltage_v", 3.3)
+    proposal = service.propose(UsbUartPatch(target_power_current_ma=100), source="engineering")
+    assert proposal["fields"]["target_power_current_ma"]["status"] == "proposed"
+    assert proposal["fields"]["target_power_current_ma"]["source"] == "engineering"
+    reopened = RequirementsService(ProjectStore(tmp_path), "stm32").show()
+    assert reopened["fields"]["target_device_description"]["value"] == "STM32 minimum system board"
+    assert "target_power_current_ma" in reopened["unanswered"]
+
+
+def test_engineering_proposal_does_not_demote_matching_user_confirmation(tmp_path) -> None:
+    service = RequirementsService(ProjectStore(tmp_path), "provenance")
+    service.confirm("target_power_voltage_v", 3.3)
+    proposal = service.propose(UsbUartPatch(target_power_voltage_v=3.3), source="engineering")
+    assert proposal["fields"]["target_power_voltage_v"] == {
+        "value": 3.3, "status": "confirmed", "source": "user",
+    }
+
+
 def test_model_tool_writes_proposal_only(tmp_path) -> None:
     service = RequirementsService(ProjectStore(tmp_path), "tool")
     registry = make_registry(NoEda(), service)

@@ -18,7 +18,9 @@ class RequirementsService:
     def show(self) -> dict[str, Any]:
         return summarize_requirements(self.store.load_requirements(self.project_id))
 
-    def propose(self, patch: UsbUartPatch) -> dict[str, Any]:
+    def propose(self, patch: UsbUartPatch, *, source: str = "model") -> dict[str, Any]:
+        if source not in {"model", "engineering"}:
+            raise ValueError("Proposal source must be model or engineering")
         snapshot = self.store.load_requirements(self.project_id)
         values = patch.model_dump(exclude_none=True)
         clashes = [key for key, value in values.items()
@@ -31,10 +33,11 @@ class RequirementsService:
         replaced = []
         for key, value in values.items():
             previous = snapshot.fields.get(key)
-            if previous is None or previous.value != value:
-                snapshot.fields[key] = RequirementEntry(value=value, status="proposed", source="model")
+            if (previous is None or previous.value != value or
+                    (previous.status != "confirmed" and previous.source != source)):
+                snapshot.fields[key] = RequirementEntry(value=value, status="proposed", source=source)
                 changed.append(key)
-                if previous is not None:
+                if previous is not None and previous.value != value:
                     replaced.append(key)
         if changed:
             snapshot.revision += 1
