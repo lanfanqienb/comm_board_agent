@@ -97,3 +97,8 @@
 - Silicon Labs 官方 CP2102N PDF 仍返回 403。立创商城中文搜索路径返回 405，英文站点搜索页返回不含型号的通用页面；不能用于价格或库存。
 - 嘉立创开放平台网页与开发指南可访问，但本次未证实器件/库存 API；本机 EDA CLI `doctor` 报桥接未连接，库 API 无真实结果。分类与后续接入条件见 `component-data-sources.md`。本次没有修改 Agent 代码。
 
+## 2026-12-10：开放平台开发指南正文
+
+- 找到官网开发指南实际加载的 `/md/*.md` 正文。平台 API 调用需要获批应用、开通服务、单独的 accessKey/secretKey 和签名；官网提供直接 HTTP 签名说明，也提供仅限 Java 的 SDK。因此 Python Agent 不必同时使用 Java SDK，但仍须有经授权的具体业务 API。
+- 开发指南没有证实存在可用的元器件搜索、规格或库存接口；暂不让用户申请密钥。详情见 `component-data-sources.md`。本次没有新增 Agent 代码。
+
