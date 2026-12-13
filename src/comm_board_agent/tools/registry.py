@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +12,27 @@ from pydantic import BaseModel, ValidationError
 
 
 ToolHandler = Callable[[BaseModel], dict[str, Any]]
+ValidationErrorHandler = Callable[[dict[str, Any]], dict[str, Any] | None]
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object key is not allowed")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite_json(value: str) -> None:
+    raise ValueError("Non-finite JSON numbers are not allowed")
+
+
+def _finite_json_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON numbers are not allowed")
+    return number
 
 
 @dataclass(frozen=True)
@@ -19,6 +41,7 @@ class ToolDefinition:
     description: str
     parameters: type[BaseModel]
     handler: ToolHandler
+    on_invalid_arguments: ValidationErrorHandler | None = None
 
     def api_schema(self) -> dict[str, Any]:
         return {
@@ -45,13 +68,24 @@ class ToolRegistry:
         definition = self._tools.get(name)
         if definition is None:
             return {"ok": False, "error": "unknown_tool", "message": f"Tool {name!r} is not allowed"}
+        parsed: Any = None
         try:
-            parsed = json.loads(arguments)
+            parsed = json.loads(arguments, object_pairs_hook=_unique_json_object,
+                                parse_constant=_reject_nonfinite_json, parse_float=_finite_json_float)
             if not isinstance(parsed, dict):
                 raise ValueError("Arguments must be a JSON object")
             validated = definition.parameters.model_validate(parsed)
-        except (json.JSONDecodeError, ValidationError, ValueError) as exc:
-            return {"ok": False, "error": "invalid_arguments", "message": str(exc)}
+        except (json.JSONDecodeError, ValidationError, ValueError):
+            result = {"ok": False, "error": "invalid_arguments",
+                      "message": "Tool arguments failed JSON or schema validation."}
+            if isinstance(parsed, dict) and definition.on_invalid_arguments is not None:
+                try:
+                    attributed = definition.on_invalid_arguments(parsed)
+                except Exception:
+                    attributed = None
+                if attributed:
+                    result.update(attributed)
+            return result
         try:
             result = definition.handler(validated)
             if not isinstance(result, dict):

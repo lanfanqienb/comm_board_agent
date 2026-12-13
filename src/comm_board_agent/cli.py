@@ -12,7 +12,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from comm_board_agent.eda.cli_adapter import EdaCliAdapter, EdaCliInstallation
-from comm_board_agent.providers.openai_responses import OpenAIResponsesProvider
+from comm_board_agent.integrations.lcsc_mcp import LcscMcpClient, LcscMcpError
+from comm_board_agent.providers.openai_responses import OpenAIResponsesProvider, requirements_instructions
 from comm_board_agent.reporting.history import history_entries
 from comm_board_agent.requirements.service import RequirementsService
 from comm_board_agent.runtime.agent_loop import AgentRuntime, RunLimits
@@ -44,6 +45,7 @@ def _doctor() -> int:
         "platform": platform.platform(),
         "workspace": str(Path.cwd()),
         "openai_api_key_configured": bool(os.getenv("OPENAI_API_KEY")),
+        "lcsc_mcp_key_configured": bool(os.getenv("LCSC_AGENT_API_KEY")),
         "model_api_base_url": os.getenv("OPENAI_BASE_URL") or "OpenAI default",
         "model": os.getenv("OPENAI_MODEL") or "gpt-4.1-mini",
         "agent_runtime_implemented": True,
@@ -61,14 +63,23 @@ def build_parser() -> argparse.ArgumentParser:
     project_read = subparsers.add_parser("eda-project-read", help="只读查询当前 EDA 工程中的一个器件")
     project_read.add_argument("--designator", required=True, help="器件位号，例如 U23")
     subparsers.add_parser("eda-connectivity-read", help="只读探测原理图网表和 PCB 摘要")
+    search_parser = subparsers.add_parser("lcsc-search", help="通过立创商城 Agent MCP 按型号或编号搜索")
+    search_parser.add_argument("--keyword", required=True)
+    search_parser.add_argument("--spot-only", action="store_true", help="只看现货")
+    detail_parser = subparsers.add_parser("lcsc-detail", help="通过立创商城 Agent MCP 读取商品详情")
+    detail_parser.add_argument("--product-code", required=True)
+    datasheet_parser = subparsers.add_parser("lcsc-datasheet", help="通过立创商城 Agent MCP 读取规格书信息")
+    datasheet_parser.add_argument("--product-code", required=True)
     run_parser = subparsers.add_parser("run", help="直接调用模型 API 并运行 Agent")
     run_parser.add_argument("--project", required=True)
     run_parser.add_argument("--prompt", help="新任务或追加用户输入；恢复已有任务时可省略")
+    run_parser.add_argument("--task-id", default="clarify-requirements", help="原始需求输入所属任务")
+    run_parser.add_argument("--message-id", help="客户端消息 ID；重试使用同一 ID，省略时生成新 ID")
     run_parser.add_argument("--max-steps", type=int, help="可选：单次运行的模型请求次数上限")
     run_parser.add_argument("--max-seconds", type=float, help="可选：单次运行时长上限")
     run_parser.add_argument("--max-tokens", type=int, help="可选：单次运行的报告 token 用量软上限")
-    run_parser.add_argument("--mode", choices=("general", "requirements"), default="general",
-                            help="requirements 模式只提供需求与计算工具")
+    run_parser.add_argument("--mode", choices=("general", "requirements"),
+                            help="新工程默认 requirements；已有工程省略时沿用已保存模式")
     status_parser = subparsers.add_parser("status", help="查看保存的项目状态")
     status_parser.add_argument("--project", required=True)
     history_parser = subparsers.add_parser("history", help="查看用户输入、模型回复与工具调用记录")
@@ -76,13 +87,39 @@ def build_parser() -> argparse.ArgumentParser:
     history_parser.add_argument("--json", action="store_true", help="输出经过过滤的 JSON")
     chat_parser = subparsers.add_parser("chat", help="与独立 Agent 连续对话；输入 /exit 退出")
     chat_parser.add_argument("--project", required=True)
-    chat_parser.add_argument("--mode", choices=("general", "requirements"), default="requirements")
-    requirements_parser = subparsers.add_parser("requirements", help="查看 USB-UART 需求和待确认参数")
+    chat_parser.add_argument("--mode", choices=("general", "requirements"),
+                             help="新工程默认 requirements；已有工程省略时沿用已保存模式")
+    requirements_parser = subparsers.add_parser("requirements", help="只读查看历史 USB-UART 字段快照；不作为当前设计准入")
     requirements_parser.add_argument("--project", required=True)
-    confirm_parser = subparsers.add_parser("confirm-requirement", help="由用户确认或修改一项需求")
+    requirement_state_parser = subparsers.add_parser("requirement-state", help="查看当前通用需求版本与门禁状态")
+    requirement_state_parser.add_argument("--project", required=True)
+    confirm_parser = subparsers.add_parser("confirm-requirement", help="已停用的旧字段写入口；请使用新版需求动作")
     confirm_parser.add_argument("--project", required=True)
-    confirm_parser.add_argument("--field", required=True)
+    confirm_parser.add_argument("--field")
     confirm_parser.add_argument("--value", help="JSON 值，例如 3.3、true 或 type_c；不填则确认现有提案")
+    answer_parser = subparsers.add_parser("answer-question", help="由本机用户回答当前版本问题，或专门接受具体设计假设")
+    answer_parser.add_argument("--project", required=True)
+    answer_parser.add_argument("--question-id", required=True)
+    answer_parser.add_argument("--message-id", required=True)
+    answer_parser.add_argument("--text", required=True, help="回答原话；数值按问题填写明确单位（无量纲除外）；程序领域问题只合并其对应字段")
+    answer_parser.add_argument("--expected-revision", required=True, help="当前展示的问题所属版本 ID")
+    answer_parser.add_argument("--expected-question-digest", required=True, help="当前展示问题的语义摘要")
+    answer_parser.add_argument("--answer-kind", choices=("free_text", "adopt_recommendation"), default="free_text",
+                               help="普通回答默认 free_text；接受具体设计假设须明确选择 adopt_recommendation")
+    answer_parser.add_argument("--expected-assumption-digest", help="接受假设时必填：当前展示假设的内容摘要；普通回答不使用")
+    preview_parser = subparsers.add_parser("preview-revision", help="由本机用户预览当前需求记录并保存展示凭证")
+    preview_parser.add_argument("--project", required=True)
+    revision_confirm = subparsers.add_parser("confirm-revision", help="由同一位本机用户确认已预览的当前需求记录")
+    revision_confirm.add_argument("--project", required=True)
+    for option in ("action-id", "preview-id", "revision-id", "revision-no", "digest-algorithm", "content-digest"):
+        revision_confirm.add_argument("--" + option, required=True, type=int if option == "revision-no" else str)
+    review_parser = subparsers.add_parser("review-completeness", help="由本机审核者单独提交当前版完整性清单")
+    review_parser.add_argument("--project", required=True)
+    review_parser.add_argument("--action-id", required=True)
+    review_parser.add_argument("--revision-id", required=True)
+    review_parser.add_argument("--content-digest", required=True)
+    review_parser.add_argument("--review-file", required=True, type=Path,
+                               help="UTF-8 JSON：reviewed_domains/checklist/unresolved_findings/decision/scope_limits/rationale")
     return parser
 
 
@@ -90,6 +127,42 @@ def main(argv: list[str] | None = None) -> int:
     _configure_utf8_stdio()
     load_dotenv()
     args = build_parser().parse_args(argv)
+    if args.command == "preview-revision":
+        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).preview_revision()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+    if args.command == "confirm-revision":
+        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).confirm_revision(
+            action_id=args.action_id, preview_id=args.preview_id, revision_id=args.revision_id,
+            revision_no=args.revision_no, digest_algorithm=args.digest_algorithm,
+            content_digest=args.content_digest)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+    if args.command == "review-completeness":
+        try:
+            request = json.loads(args.review_file.read_text(encoding="utf-8"))
+            if not isinstance(request, dict):
+                raise ValueError("Review JSON must be an object")
+            result = RequirementsService(ProjectStore(DATA_ROOT), args.project).submit_manual_completeness_review(
+                action_id=args.action_id, revision_id=args.revision_id,
+                content_digest=args.content_digest, **request)
+        except (OSError, ValueError, TypeError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+    if args.command == "answer-question":
+        try:
+            ProjectStore(DATA_ROOT).resolve_project_mode(args.project, "requirements")
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).record_clarification_answer(
+            question_id=args.question_id, client_message_id=args.message_id, raw_text=args.text,
+            expected_revision=args.expected_revision, expected_question_digest=args.expected_question_digest,
+            answer_kind=args.answer_kind, expected_assumption_digest=args.expected_assumption_digest)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
     if args.command == "doctor":
         return _doctor()
     if args.command == "eda-read":
@@ -104,8 +177,42 @@ def main(argv: list[str] | None = None) -> int:
         result = _eda().read_open_project_connectivity()
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["ok"] else 1
+    if args.command in {"lcsc-search", "lcsc-detail", "lcsc-datasheet"}:
+        if not os.getenv("LCSC_AGENT_API_KEY"):
+            print("缺少 LCSC_AGENT_API_KEY", file=sys.stderr)
+            return 2
+        try:
+            lcsc = LcscMcpClient()
+            if args.command == "lcsc-search":
+                result = lcsc.search(args.keyword, spot_only=args.spot_only)
+            elif args.command == "lcsc-detail":
+                result = lcsc.detail(args.product_code)
+            else:
+                result = lcsc.datasheet_info(args.product_code)
+        except (ValueError, LcscMcpError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
     if args.command == "status":
-        state = ProjectStore(DATA_ROOT).load(args.project)
+        project_store = ProjectStore(DATA_ROOT)
+        state = project_store.load(args.project)
+        state.mode = project_store.resolve_project_mode(args.project)
+        if state.mode == "requirements":
+            view = RequirementsService(project_store, args.project).read_requirement_state(args.project)
+            revision = view["current_revision"]
+            state.requirement_stage_status = view["stage_status"]
+            state.current_requirement_revision_id = view["current_revision_id"]
+            state.record_confirmed = view["readiness"]["record_confirmed"]
+            state.completeness_status = view["readiness"]["completeness_status"]
+            state.design_ready = view["readiness"]["design_ready"]
+            state.pending_questions = ([question["prompt"] for question in sorted(
+                (q for q in revision["questions"] if q["status"] == "open"),
+                key=lambda q: (not q["blocking"], q["question_id"]))] if revision else [])
+            state.phase = "requirements_clarification"
+        elif state.phase == "requirements_analysis":
+            state.phase = "general_assistance"
+            state.pending_questions = []
         print(json.dumps(state.model_dump(mode="json", exclude={"conversation"}), ensure_ascii=False, indent=2))
         return 0
     if args.command == "history":
@@ -131,23 +238,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[{entry['time']}] {kind}: {detail}")
         return 0
     if args.command == "requirements":
-        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).show()
+        result = ProjectStore(DATA_ROOT).load_requirements(args.project).model_dump(mode="json")
+        print(json.dumps({"historical_legacy_usb_uart": result,
+                          "notice": "历史字段快照，仅供追溯；不代表当前通用需求或设计准入。请用 requirement-state 查看当前事实。"},
+                         ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "requirement-state":
+        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).read_requirement_state(args.project)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     if args.command == "confirm-requirement":
-        value = None
-        if args.value is not None:
-            try:
-                value = json.loads(args.value)
-            except json.JSONDecodeError:
-                value = args.value
-        try:
-            result = RequirementsService(ProjectStore(DATA_ROOT), args.project).confirm(args.field, value)
-        except (ValueError, TypeError) as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
+        print("旧 confirm-requirement 写入口已停用。请先用 requirement-state 查看当前版，"
+              "用 answer-question 回答问题，或用 preview-revision 与 confirm-revision 确认记录。", file=sys.stderr)
+        return 2
     if args.command in {"run", "chat"}:
         if not os.getenv("OPENAI_API_KEY"):
             print("缺少 OPENAI_API_KEY。请在本机环境变量中配置；不要在聊天中发送密钥。", file=sys.stderr)
@@ -159,14 +262,22 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
         try:
             project_store = ProjectStore(DATA_ROOT)
+            mode = project_store.resolve_project_mode(args.project, args.mode)
             runtime = AgentRuntime(
-                OpenAIResponsesProvider(),
-                make_registry(_eda(), RequirementsService(project_store, args.project),
-                              include_eda=args.mode == "general"),
+                OpenAIResponsesProvider(**({"instructions": requirements_instructions(args.project),
+                                           "timeout_seconds": 90.0, "max_retries": 0}
+                                          if mode == "requirements" else {})),
+                make_registry(_eda(), RequirementsService(project_store, args.project)
+                              if mode == "requirements" else None,
+                              include_eda=mode == "general",
+                              include_legacy_requirements=False,
+                              include_uart_math=mode == "general",
+                              lcsc_client=(LcscMcpClient() if mode == "general" and os.getenv("LCSC_AGENT_API_KEY") else None)),
                 project_store,
                 RunLimits(max_steps=getattr(args, "max_steps", None),
                           max_seconds=getattr(args, "max_seconds", None),
                           max_total_tokens=getattr(args, "max_tokens", None)),
+                requirements_mode=mode == "requirements",
             )
             if args.command == "chat":
                 print("输入内容并按回车发送；/exit 退出。记录可用 history 命令查看。")
@@ -185,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
                     if state.status != "completed":
                         print(f"本轮状态：{state.status}；请查看 history 后重试或恢复。")
 
-            state = runtime.run(args.project, args.prompt)
+            state = runtime.run(args.project, args.prompt,
+                                task_id=args.task_id, client_message_id=args.message_id)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2

@@ -2,9 +2,432 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import re
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from comm_board_agent.requirements.rules import normalize_measurement, reject_invalid_unicode, UNIT_RULE_SOURCE
+
+
+class RequirementInput(BaseModel):
+    """Immutable intake envelope, independent of analysis and run logs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    input_id: str = Field(min_length=1)
+    project_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    task_id: str = Field(min_length=1)
+    client_message_id: str = Field(min_length=1)
+    raw_text: str = Field(min_length=1)
+    received_at: str
+    actor: Literal["user"] = "user"
+    content_hash: str
+
+
+class UserTextSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["user_text"]
+    input_id: str = Field(min_length=1)
+    start: int = Field(ge=0)
+    end: int = Field(ge=1)
+    quote: str = Field(min_length=1)
+
+
+class RuleSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["rule"]
+    rule_id: str = Field(min_length=1)
+    rule_version: str = Field(min_length=1)
+    clause: str = Field(min_length=1)
+
+
+class CalculationSource(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["calculation"]
+    calculation_id: str = Field(min_length=1)
+
+
+SourceRef = Annotated[UserTextSource | RuleSource | CalculationSource, Field(discriminator="kind")]
+
+
+class GoalProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    goal_text: str = Field(min_length=1)
+    goal_source: list[SourceRef] = Field(min_length=1)
+
+
+class DomainSuggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    domain_key: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+    sources: list[SourceRef] = Field(min_length=1)
+    operation: Literal["add", "update", "remove"] = "add"
+    scope_item_ids: list[str] = Field(default_factory=list)
+    package_id: str | None = None
+    package_version: str | None = None
+
+    @model_validator(mode="after")
+    def package_pair(self) -> "DomainSuggestion":
+        if (self.package_id is None) != (self.package_version is None):
+            raise ValueError("Package id and version must be supplied together")
+        if self.operation == "remove" and (self.package_id is not None or self.scope_item_ids):
+            raise ValueError("A removed domain cannot request a package or scope")
+        return self
+
+
+class RequirementItemProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    operation: Literal["add"]
+    content: str = Field(min_length=1)
+    category: Literal["interface", "power", "performance", "environment", "mechanical", "verification", "other"]
+    priority: Literal["must", "should", "optional"]
+    status: Literal["user_stated", "proposed", "needs_clarification", "conflicted"]
+    sources: list[SourceRef] = Field(min_length=1)
+    verification_method: str = Field(min_length=1)
+    value: str | int | bool | None | list[str | int | bool | None] = None
+    unit: str | None = None
+    package_id: str | None = None
+    requirement_key: str | None = None
+    impact_scope: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def exact_measurement(self) -> "RequirementItemProposal":
+        if bool(self.package_id) != bool(self.requirement_key):
+            raise ValueError("Package id and requirement key must be supplied together")
+        value, unit, converted = normalize_measurement(self.value, self.unit)
+        if self.package_id:
+            from comm_board_agent.requirements.packages import DOMAIN_PACKAGES
+            from comm_board_agent.requirements.domains import normalized_field_value
+            packages = [p for p in DOMAIN_PACKAGES.values() if p.package_id == self.package_id]
+            if len(packages) == 1 and self.requirement_key in packages[0].configuration["required_information_rules"]:
+                value = normalized_field_value(packages[0].configuration["required_information_rules"][self.requirement_key], value)
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "unit", unit)
+        if converted:
+            rule = RuleSource.model_validate(dict(UNIT_RULE_SOURCE))
+            if rule not in self.sources:
+                self.sources.append(rule)
+        return self
+
+
+class RequirementItemUpdateProposal(RequirementItemProposal):
+    """Replace supported business fields of an existing logical item."""
+
+    operation: Literal["update"]
+    item_id: str = Field(min_length=1)
+
+
+class RequirementItemWithdrawProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    operation: Literal["withdraw"]
+    item_id: str = Field(min_length=1)
+    sources: list[SourceRef] = Field(min_length=1)
+
+
+RequirementItemPatch = Annotated[
+    RequirementItemProposal | RequirementItemUpdateProposal | RequirementItemWithdrawProposal, Field(discriminator="operation")
+]
+
+
+class CandidateQuestionProposal(BaseModel):
+    """Model suggestions carry evidence, never authority over workflow state."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    prompt: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    affected_item_ids: list[str] = Field(default_factory=list)
+    sources: list[SourceRef] = Field(min_length=1)
+    expected_value_type: str | None = Field(default=None, min_length=1)
+    expected_unit: str | None = Field(default=None, min_length=1)
+    impact: list[str] = Field(default_factory=list)
+
+
+class CandidateQuestionSnapshot(CandidateQuestionProposal):
+    """Program-owned persisted free-form question subset, with all C.3 fields."""
+
+    question_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    requirement_key: None
+    blocking: Literal[False]
+    answer_mode: Literal["free_form"]
+    options: list[Any] = Field(max_length=0)
+    recommended_option_id: None
+    status: Literal["open", "answered", "cancelled"]
+    other_answer_allowed: Literal[True]
+    allow_recommendation_adoption: Literal[False]
+    recommendation_assumption_id: None
+
+
+class AssumptionQuestionSnapshot(CandidateQuestionProposal):
+    """Only the program may grant adoption permission for a concrete assumption."""
+
+    question_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    requirement_key: None
+    blocking: Literal[True]
+    answer_mode: Literal["free_form"]
+    options: list[Any] = Field(max_length=0)
+    recommended_option_id: None
+    status: Literal["open", "answered", "cancelled"]
+    other_answer_allowed: Literal[True]
+    allow_recommendation_adoption: Literal[True]
+    recommendation_assumption_id: str = Field(min_length=1)
+    expected_value_type: Literal["assumption_acknowledgement"]
+    expected_unit: None
+
+
+class DomainQuestionSnapshot(CandidateQuestionProposal):
+    """Program-owned missing-information question, tied to a package field."""
+
+    question_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    requirement_key: str = Field(min_length=1)
+    blocking: Literal[True]
+    answer_mode: Literal["free_form"]
+    options: list[Any] = Field(max_length=0)
+    recommended_option_id: None
+    status: Literal["open", "answered", "cancelled"]
+    other_answer_allowed: Literal[True]
+    allow_recommendation_adoption: Literal[False]
+    recommendation_assumption_id: None
+
+
+class PrecheckQuestionSnapshot(CandidateQuestionProposal):
+    """Program question for a deterministic finding that needs a user choice."""
+
+    question_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    requirement_key: None
+    blocking: Literal[True]
+    answer_mode: Literal["free_form"]
+    options: list[Any] = Field(max_length=0)
+    recommended_option_id: None
+    status: Literal["open", "answered", "cancelled"]
+    other_answer_allowed: Literal[True]
+    allow_recommendation_adoption: Literal[False]
+    recommendation_assumption_id: None
+    expected_value_type: Literal["text"]
+    expected_unit: None
+
+
+class ClarificationAnswerSnapshot(BaseModel):
+    """Only the trusted local answer operation creates these immutable facts."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    answer_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    question_id: str = Field(min_length=1)
+    input_id: str = Field(min_length=1)
+    source: UserTextSource
+    answer_kind: Literal["free_text", "adopt_recommendation"]
+    answered_at: str = Field(min_length=1)
+    actor: Literal["user"]
+    selected_option_id: None
+    free_text: str | None
+    adopted_assumption_id: str | None
+
+    @model_validator(mode="after")
+    def answer_fields(self) -> "ClarificationAnswerSnapshot":
+        if self.answer_kind == "free_text":
+            if not self.free_text or self.adopted_assumption_id is not None:
+                raise ValueError("Free text answers require text and cannot adopt assumptions")
+        elif self.free_text is not None or not self.adopted_assumption_id:
+            raise ValueError("Adoption requires one concrete assumption, without a free-text answer value")
+        return self
+
+
+class AssumptionFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    statement: str = Field(min_length=1)
+    sources: list[SourceRef] = Field(min_length=1)
+    impact: list[str] = Field(min_length=1)
+    risk: str = Field(min_length=1)
+
+
+class AssumptionAddProposal(AssumptionFields):
+    operation: Literal["add"]
+
+
+class AssumptionUpdateProposal(AssumptionFields):
+    operation: Literal["update", "supersede"]
+    assumption_id: str = Field(min_length=1)
+
+
+class AssumptionRejectProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    operation: Literal["reject"]
+    assumption_id: str = Field(min_length=1)
+    sources: list[SourceRef] = Field(min_length=1)
+
+
+AssumptionPatch = Annotated[AssumptionAddProposal | AssumptionUpdateProposal | AssumptionRejectProposal,
+                            Field(discriminator="operation")]
+
+
+class AssumptionSnapshot(AssumptionFields):
+    assumption_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    requires_acknowledgement: Literal[True]
+    status: Literal["active", "superseded", "rejected"]
+    acknowledgement_answer_id: str | None
+    acknowledgement_source: UserTextSource | None
+    acknowledged_statement_digest: str | None
+
+
+class CriterionFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    item_ids: list[str] = Field(min_length=1)
+    method: str = Field(min_length=1)
+    pass_condition: str = Field(description="Exactly one metric, comparator and target, e.g. 输入标称电压 = 5 V, 总输入电流 <= 500 mA, Type-C 接口检查 = true. Defining it does not assert a measured pass.")
+    evidence_expected: str = Field(min_length=1)
+    risk_note: str | None = None
+
+
+class CriterionAddProposal(CriterionFields):
+    operation: Literal["add"]
+    sources: list[SourceRef] = Field(min_length=1)
+
+
+class CriterionUpdateProposal(CriterionAddProposal):
+    operation: Literal["update"]
+    criterion_id: str = Field(min_length=1)
+
+
+CriterionPatch = Annotated[CriterionAddProposal | CriterionUpdateProposal, Field(discriminator="operation")]
+
+
+class AcceptanceCriterionSnapshot(CriterionFields):
+    criterion_id: str = Field(min_length=1)
+    revision_id: str = Field(min_length=1)
+    project_id: str = Field(min_length=1)
+    created_at: str = Field(min_length=1)
+    status: Literal["defined", "unverifiable"]
+
+
+class NoncriticalUnknownFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    key: str = Field(min_length=1)
+    impact: str = Field(min_length=1)
+    risk: str = Field(min_length=1)
+    follow_up_condition: str = Field(min_length=1)
+
+
+class NoncriticalUnknownProposal(NoncriticalUnknownFields):
+    operation: Literal["add", "update"]
+    sources: list[SourceRef] = Field(min_length=1)
+
+
+class NoncriticalUnknownRemove(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["remove"]
+    key: str = Field(min_length=1)
+    sources: list[SourceRef] = Field(min_length=1)
+
+
+UnknownPatch = Annotated[NoncriticalUnknownProposal | NoncriticalUnknownRemove, Field(discriminator="operation")]
+
+
+class RiskNotePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation: Literal["add", "remove"]
+    text: str = Field(min_length=1)
+    sources: list[SourceRef] = Field(min_length=1)
+
+
+class CandidateAssumptionProposal(BaseModel):
+    """Unadopted model suggestion; a quoted user span is context only."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    statement: str = Field(min_length=1, max_length=500)
+    value: str = Field(min_length=1, max_length=64, description="Exact finite decimal string; never a float")
+    unit: str = Field(min_length=1, max_length=32, description="Explicit short physical unit, such as mA")
+    impact: list[str] = Field(min_length=1, max_length=12)
+    risk: str = Field(min_length=1, max_length=500)
+    context_sources: list[UserTextSource] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def numeric_candidate(self) -> "CandidateAssumptionProposal":
+        if (not self.statement.strip() or not self.risk.strip() or not self.unit.strip()
+                or any(not text.strip() or len(text) > 200 for text in self.impact)):
+            raise ValueError("Candidate statement, unit, impact and risk must be substantive and bounded")
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9/%°_-]{0,31}", self.unit) is None:
+            raise ValueError("Candidate unit must be a short explicit unit token")
+        if re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", self.value) is None:
+            raise ValueError("Candidate numeric value must be an exact decimal string")
+        normalize_measurement(self.value, self.unit)
+        return self
+
+
+class RequirementAnalysisProposal(BaseModel):
+    """Separate content changes from explicitly evidenced no-change decisions."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    processing_type: Literal["content_change", "no_change"] = "content_change"
+    input_id: str = Field(min_length=1)
+    expected_revision: str | None = Field(..., min_length=1)
+    goal: GoalProposal | None = None
+    domain_suggestions: list[DomainSuggestion] = Field(default_factory=list)
+    item_patches: list[RequirementItemPatch] = Field(default_factory=list)
+    question_suggestions: list[CandidateQuestionProposal] = Field(default_factory=list)
+    criterion_patches: list[CriterionPatch] = Field(default_factory=list)
+    assumption_suggestions: list[AssumptionPatch] = Field(default_factory=list)
+    noncritical_unknown_patches: list[UnknownPatch] = Field(
+        default_factory=list,
+        description="For explicitly unconstrained noncritical dimensions such as size or cost; cite the user's original text and state impact, risk and follow-up condition. Do not turn an unknown into an active unscoped requirement. Input current budget is not a cost budget.")
+    risk_note_patches: list[RiskNotePatch] = Field(default_factory=list)
+    candidate_assumptions: list[CandidateAssumptionProposal] = Field(
+        default_factory=list, max_length=12,
+        description="Optional unadopted model suggestions, saved outside the requirement revision. Each exact decimal value and unit must appear consistently in statement. context_sources must quote the current user's original text as discussion context only, never evidence that the user asserted the suggested value. Supply a concrete impact and risk. A candidate cannot satisfy a required field, confirmation, or design admission and cannot be adopted by this tool.")
+    no_change_category: Literal["continuation", "ordinary_chat", "duplicate_input"] | None = None
+    no_change_reason: str | None = Field(default=None, min_length=1)
+    no_change_sources: list[UserTextSource] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def valid_unicode(cls, value: Any) -> Any:
+        return reject_invalid_unicode(value)
+
+    @model_validator(mode="after")
+    def separate_processing_types(self) -> "RequirementAnalysisProposal":
+        if self.processing_type == "no_change":
+            if self.goal is not None or any((self.domain_suggestions, self.item_patches,
+                                             self.question_suggestions, self.assumption_suggestions, self.criterion_patches,
+                                             self.noncritical_unknown_patches, self.risk_note_patches,
+                                             self.candidate_assumptions)):
+                raise ValueError("no_change cannot contain content changes or other suggestions")
+            if self.no_change_category is None or not self.no_change_reason or not self.no_change_reason.strip():
+                raise ValueError("no_change requires a category and a specific, nonblank reason")
+            if not self.no_change_sources:
+                raise ValueError("no_change requires the current input source")
+        elif self.no_change_category is not None or self.no_change_reason is not None or self.no_change_sources:
+            raise ValueError("No-change evidence is only allowed with processing_type=no_change")
+        return self
 
 
 class UsbUartPatch(BaseModel):

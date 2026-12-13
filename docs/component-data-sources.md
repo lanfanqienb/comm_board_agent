@@ -1,32 +1,21 @@
-# 阶段 2：器件资料查询源核验
+# 阶段 2：器件资料来源与当前能力
 
-核验日期：2026-12-10。以下是 **Codex 开发期间的只读探查**，尚未接入独立 Agent；状态表示本机本次实际结果，不代表长期服务保证。不能以 HTTP 200 或网页标题代替器件规格。
+更新日期：2026-12-11。用户已决定立创商品资料统一使用**立创商城官方 Agent Skill + MCP**。旧的嘉立创开放平台商品查询路径、相关诊断结果及文档已从项目移除。商品资料与 EDA 工程读写属于不同服务，不能混用。
 
-| 数据源 | 本次输入与实际结果 | 可用于什么 | 现阶段状态 |
-|---|---|---|---|
-| WCH 官网搜索 | `https://api1.wch.cn/api/official/website/common/search?searchStr=CH340C` 返回 HTTP 200、JSON `code=0`，含产品与文件分类；CH343C 查询也成功 | 发现候选和资料入口 | **只读可访问**；官网前端调用的接口，未发现公开稳定 API 文档，暂不依赖其长期格式 |
-| WCH 手册元数据 | `https://api1.wch.cn/api/official/website/common/relationFiles?fileName=CH340DS1_PDF.html` 返回 CH340DS1.PDF v3.4、2025-03-03、适用 CH340C；CH343DS1 对应接口返回 v2.1、2025-11-28、适用 CH343C | 确认手册名称、版本和适用系列 | **只读可访问**；不能证明电压、引脚等正文规格 |
-| WCH 手册正文 | 官网页面、`/download/CH340DS1.PDF` 和 `/downloads/file/79.html` 返回 HTML；官网前端使用的 `common/downloadFile?fileName=CH340DS1.PDF` 返回 JSON `code=1`，提示刷新页面 | 原厂电气规格 | **本机未取到 PDF**；需再验证正规下载路径或由用户提供原厂文件 |
-| Silicon Labs CP2102N 手册 | `https://www.silabs.com/documents/public/data-sheets/cp2102n-datasheet.pdf` 返回 HTTP 403 | 原厂电气规格 | **本机不可直接读取**；不能把链接存在当作内容已核对 |
-| 嘉立创开放平台 | `https://open.jlc.com/develop-guide` 的正文由 `/md/rule.md`、`create.md`、`config.md`、`signature.md`、`sdk.md` 加载；详见下节 | 若确有相关业务接口，可供 SKU、价格与库存核验 | **接入规则已查明，器件查询能力尚未证实**；首页出现“元器件&MRO”不等于开放了相关 API |
-| 立创商城页面 | `https://www.szlcsc.com/so/products?keywords=CH340C` 返回 HTTP 405；`https://www.lcsc.com/search?q=CH340C` 返回 HTTP 200，但与 CP2102N 查询的页面长度相同、正文均无查询型号 | 供货、封装、价格 | **本次未获得可核查商品数据**；HTTP 200 页面壳不能用于实时库存 |
-| 本机嘉立创 EDA CLI | `doctor` 返回 `connected:false`，`session list` 和 `doc api --search LIB_` 本次无可用结果；过去已验证读取用户打开工程中的器件 | EDA 符号、封装、引脚映射 | **库搜索尚未验证**；读取现有工程器件不能证明可检索器件库。需要编辑器桥接连接后查看正式 `LIB_` API 和真实结果 |
+## 立创商城 Agent MCP
 
-## 接入决定
+- 官方 Skill 版本：`lcsc-agent` 1.0.8，安装于当前用户的 Codex 技能目录；官方包地址为 `https://agent.szlcsc.com/skills/lcsc-agent.zip`。Codex 使用已配置的 `lcsc-mcp`。
+- 独立 Python Agent 不依赖 Codex；其商品查询代码直接连接官方端点 `https://agent.szlcsc.com/mcp`，凭据从本机 `LCSC_AGENT_API_KEY` 读取。每次连接依次执行 `initialize`、`tools/list` 和受限只读 `tools/call`。
+- 已开放给独立 Agent 的工具：按关键词搜索 `search_components`、按 C 编号读取 `get_component_detail`、按 C 编号读取 `get_datasheet_info`。服务端还列出其余 10 个工具，但本项目尚未把它们加入独立 Agent 的白名单。
+- 真实只读验证：此前 Codex MCP 客户端按 `KLM8G1GETF-B041` 搜索得到精确型号 `C499918`，详情和规格书信息均为业务成功。2026-12-11，独立 Python 命令按 `STM32F407VGT6` 搜索得到精确型号 `C12345`，库存状态为“有货”，返回价 `¥20.36` 属于 **1000 件起**的一档；此结果不证明 1 件购买价，也不提供精确库存数量。
+- 搜索会返回相近型号，必须比对完整型号和品牌。价格、库存随时变化；答复须注明查询时间，并依据接口实际返回字段。规格书元数据只能证明文件入口存在，后续选型还要下载并核查原厂正文及具体页码。
 
-### 嘉立创开放平台：API 与 SDK 的关系
+## 其他选型证据
 
-2026-12-10 阅读官网开发指南的正文，而非只看菜单：
+| 来源 | 已验证内容 | 仍需工作 |
+|---|---|---|
+| WCH 官网搜索与手册元数据 | CH340C、CH343C 的资料入口与文件版本可读取 | 手册 PDF 正文尚未由独立 Agent 稳定取得；元数据不证明电气参数 |
+| Silicon Labs CP2102N 官网 | 已找到官方手册地址 | 本机曾返回 HTTP 403；正文尚未核查 |
+| 嘉立创 EDA CLI | 已读取用户打开工程的指定器件和 PCB 摘要 | 器件库搜索、符号与封装映射尚未验证 |
 
-- [`rule.md`](https://open.jlc.com/md/rule.md) 规定开放平台 API 使用 HTTPS、POST、JSON/UTF-8，并要求同时检查 HTTP 状态与业务结果码。
-- [`create.md`](https://open.jlc.com/md/create.md) 写明开发者登录控制台须先通过入驻审批，再创建应用并开通服务。
-- [`config.md`](https://open.jlc.com/md/config.md) 写明调用前须为应用配置 API 密钥，含 `accessKey` 与 `secretKey`。它们与本项目的模型 API 密钥是两套独立凭据。
-- [`signature.md`](https://open.jlc.com/md/signature.md) 给出直接 HTTP 调用的 HMAC-SHA256、Base64 签名及 `Authorization: JOP ...` 格式，需 appid、accesskey、secretkey、时间戳和 nonce。
-- [`sdk.md`](https://open.jlc.com/md/sdk.md) 称 SDK 封装请求与签名；**目前仅提供 Java SDK**，使用 Java 1.8+。因此本项目的 Python Agent 如接入已授权的开放平台业务 API，可以按官方签名规则直接发 HTTPS 请求，**无需同时安装 Java SDK**。是否有符合本项目需求的元器件查询业务 API、能否获准开通，仍未证实。
-
-1. 可先给独立 Agent 接入**受限的 WCH 发现与手册元数据只读工具**，返回原始字段、来源和查询时间，并标注“仅元数据”。这是官网网页使用的接口，尚非经公开稳定文档承诺的产品 API，因此要隔离适配器、设超时与格式校验，失败时不推断规格。
-2. **电气选型不能只靠当前可用源完成。** 必须取得至少两种候选的手册正文或等效可核查的原厂规格来源，并引用具体页码/字段；下载失败时给出待补资料，不宣称选型通过。
-3. 供货和 EDA 库作为独立验证项。开放平台或 CLI 的器件查询接口经文档与真实调用证明可用后再接入；否则明确保留“未验证”，允许 Agent 输出带限制的候选比较，但不能报实时价格、库存或已验证封装。
-4. 用户若提供原厂 PDF，程序可在本机校验文件、提取正文并由 Agent 使用；这属于**用户辅助取得资料、Agent 自己核对和比较**，报告必须写明资料取得方式。不能把这一路径说成 Agent 自动联网下载成功。
-
-下一次核验优先检查 WCH 手册可合法取得的下载地址、嘉立创开放平台是否公开器件 API 文档、编辑器连接后的 `LIB_` 方法及立创商城正式供应数据来源。任何来源的访问条件与许可均需在接入前核对。
+**阶段 2 完成选型的条件不变：**独立 Agent 至少核查两种候选的原厂规格，核对供电、IO、速率、引脚、封装与驱动，结合商城供货信息形成有来源的比较。缺少原厂正文、EDA 库映射或 VCC 电流条件时标为待验证，不宣布设计定稿。

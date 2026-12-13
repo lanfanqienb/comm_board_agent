@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -19,9 +19,15 @@ class RunStatus(StrEnum):
 
 class ProjectState(BaseModel):
     project_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+    mode: Literal["general", "requirements"] | None = None
     phase: str = "environment_verification"
     status: RunStatus = RunStatus.NEW
     pending_questions: list[str] = Field(default_factory=list)
+    requirement_stage_status: str | None = None
+    current_requirement_revision_id: str | None = None
+    record_confirmed: bool = False
+    completeness_status: str | None = None
+    design_ready: bool = False
     conversation: list[dict[str, Any]] = Field(default_factory=list)
     response_id: str | None = None
     last_response_status: str | None = None
