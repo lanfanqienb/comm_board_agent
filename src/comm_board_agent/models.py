@@ -36,4 +36,6 @@ class ProjectState(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     final_text: str | None = None
+    last_issue: dict[str, str] | None = None
+    shown_question_ids: list[str] = Field(default_factory=list)
 

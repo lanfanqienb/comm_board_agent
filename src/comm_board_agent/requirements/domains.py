@@ -24,7 +24,15 @@ def package_by_id(package_id: str, version: str) -> DomainRulePackage:
     return package
 
 
-def affirmative_applicability(package: DomainRulePackage, domain: dict[str, Any], inputs: dict[str, dict[str, Any]]) -> bool:
+def _explicit_endpoints(raw: str, source: dict[str, Any]) -> bool:
+    match = re.match(r"^\s*(?:电脑|主机)端(?:连接|接|用)\s*USB\s*[，,；;]\s*目标端(?:连接|接)\s*"
+                     r"MCU\s*的?\s*(?:\d+(?:\.\d+)?\s*V\s*)?TTL\s*[- ]?\s*UART(?=\s*(?:[，,。；;]|$))", raw, re.I)
+    return bool(match and source["start"] <= match.start() and source["end"] >= match.end()
+                and not re.search(r"[?？]|是否|假如|如果|不做|不要|仅供参考", raw))
+
+
+def affirmative_applicability(package: DomainRulePackage, domain: dict[str, Any], inputs: dict[str, dict[str, Any]],
+                              semantics: int = 3) -> bool:
     config = package.configuration["applicability_rules"]
     if domain["domain_key"] not in config["domain_keys"]:
         return False
@@ -32,6 +40,8 @@ def affirmative_applicability(package: DomainRulePackage, domain: dict[str, Any]
         if source["kind"] != "user_text":
             continue
         raw = inputs[source["input_id"]]["raw_text"]
+        if semantics >= 3 and package.package_id == "usb-uart-minimum" and _explicit_endpoints(raw, source):
+            return True
         for pattern in config["function_patterns"]:
             for match in re.finditer(pattern, raw, re.I):
                 if not source["start"] <= match.start() < match.end() <= source["end"]:
@@ -162,7 +172,8 @@ def checked_bindings(revision: dict[str, Any], inputs: dict[str, dict[str, Any]]
             raise RequirementAnalysisError("invalid_package_binding", "A package must bind one existing domain scope without duplicate versions")
         seen.add(package.package_id)
         _validated_sources(binding["applicability_sources"], inputs)
-        if not affirmative_applicability(package, {"domain_key": binding["covered_domain_keys"][0], "sources": binding["applicability_sources"]}, inputs):
+        if not affirmative_applicability(package, {"domain_key": binding["covered_domain_keys"][0], "sources": binding["applicability_sources"]}, inputs,
+                                         revision.get("evidence_semantics_version", 1)):
             raise RequirementAnalysisError("package_not_applicable", "Saved binding lacks affirmative domain function evidence")
         if not set(binding["scope_item_ids"]) <= {i["item_id"] for i in revision["items"] if i["status"] != "withdrawn"}:
             raise RequirementAnalysisError("invalid_package_scope", "Bound scope contains an inactive or missing item")
@@ -217,6 +228,9 @@ def _field_evidence(item: dict[str, Any], field: Any, inputs: dict[str, dict[str
         if source["kind"] != "user_text" or source.get("input_id") not in inputs:
             continue
         raw = inputs[source["input_id"]]["raw_text"]
+        if (evidence_semantics_version >= 3 and key == "design_function"
+                and value == "usb_to_ttl_uart" and _explicit_endpoints(raw, source)):
+            return True
         for matched in re.finditer(r"[^，,;；。\n]+", raw):
             left, right = max(matched.start(), source["start"]), min(matched.end(), source["end"])
             if left >= right:
@@ -227,7 +241,19 @@ def _field_evidence(item: dict[str, Any], field: Any, inputs: dict[str, dict[str
                 negative = r"不要|不采用|不应|禁止|不能|不是|并非|不做|\b(?:never|don't|do\s+not)\b"
             if re.search(negative, context, re.I) or "?" in context or "？" in context:
                 continue
-            fragments.append(raw[left:right])
+            fragment = raw[left:right]
+            if evidence_semantics_version >= 3:
+                if re.search(r"是否|假如|如果|不确定|未确定|仅举例|例如|可能是", context):
+                    continue
+                change = re.search(r"从\s*\d+(?:\.\d+)?\s*(?:mA|A|mV|V)\s*(?:改成|改为|调整为)", context)
+                if change:
+                    if left > matched.start() + change.start() or right <= matched.start() + change.end():
+                        continue
+                    fragment = raw[left:matched.start()+change.start()] + raw[matched.start()+change.end():right]
+                if key == "uart_logic_voltage_v" and re.search(r"MCU|目标", context, re.I) and not re.search(
+                        r"两端|均为|都为|接口板.*(?:和|与|及|、).*目标|板端.*(?:和|与|及|、).*目标", context):
+                    continue
+            fragments.append(fragment)
     if not fragments:
         return False
     if evidence_semantics_version >= 2 and key == "target_io_voltage_v":
@@ -271,6 +297,20 @@ def _field_evidence(item: dict[str, Any], field: Any, inputs: dict[str, dict[str
             return False
         return bool(value) and all(any(re.search(re.escape(element).replace("_", r"[\s_-]*"), text, re.I) for text in fragments) for element in value if isinstance(element, str))
     contexts = evidence.get("contexts", ())
+    if evidence_semantics_version >= 3:
+        if key == "channel_count":
+            counts = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "八": 8}
+            channels = [n for text in fragments for n in re.findall(
+                r"(?<![零一二两三四五六七八九十百\d.])([一二两三四八]|\d{1,5})\s*路", text)]
+            if channels:
+                return {counts[n] if n in counts else int(n) for n in channels} == {value}
+        if key == "target_io_voltage_v":
+            contexts = (*contexts, r"MCU\s*的?\s*\d+(?:\.\d+)?\s*(?:mV|V)\s*TTL\s*[- ]?\s*UART")
+        if key == "target_power_voltage_v":
+            contexts = (*contexts, r"(?:给|向)目标板?(?:持续)?输出")
+        if key == "target_other_power" and value == "absent":
+            if any(re.fullmatch(r"(?:目标板?)?没有其他电源", text.strip()) for text in fragments):
+                return True
     for text in fragments:
         explicit_target_assertion = (evidence_semantics_version >= 2 and key == "target_io_voltage_v" and (
             re.search(r"板端\s*(?:和|与|及|、)\s*目标端\s*UART\s*(?:都|均)\s*为\s*"
@@ -344,6 +384,19 @@ def field_satisfied(item: dict[str, Any] | None, field: Any, inputs: dict[str, d
     if kind in {"string_array", "os_array"}:
         return isinstance(value, list) and bool(value) and all(isinstance(v, str) and v.strip() and v.casefold() not in {"unknown", "未知", "不确定"} for v in value)
     return False
+
+
+def repairs_field_evidence(current, original, updated, inputs):
+    """An unsupported candidate becoming a supported fact is a real change."""
+    if not original.get("package_id") or original["status"] != "user_stated":
+        return False
+    errors = assess_domains(current, inputs)["validation_errors"]
+    if not any(e["item_id"] == original["item_id"] and e["code"] == "unsubstantiated_field" for e in errors):
+        return False
+    binding = next(b for b in current["applied_rule_packages"] if b["package_id"] == original["package_id"])
+    package = package_by_id(binding["package_id"], binding["version"])
+    field = package.configuration["required_information_rules"][original["requirement_key"]]
+    return field_satisfied(updated, field, inputs, evidence_semantics_version=3)
 
 
 def _required(package: DomainRulePackage, items: list[dict[str, Any]], scope: str, inputs: dict[str, dict[str, Any]],
@@ -485,9 +538,57 @@ def domain_question_info(question: dict[str, Any]) -> dict[str, Any] | None:
         raise RequirementAnalysisError("invalid_domain_question", "Program field question metadata or rule provenance is invalid") from exc
 
 
+def redundant_suggestions(revision, assessment):
+    """Identify redundant optional suggestions without changing any snapshot."""
+    from comm_board_agent.requirements.analysis import _CANDIDATE_REASON_PREFIX
+    unavailable = {r["key"] for r in assessment["missing_required_fields"] + assessment["validation_errors"]}
+    verified = {i["requirement_key"] for i in revision["items"]
+                if i.get("package_id") == "usb-uart-minimum" and i["status"] == "user_stated"
+                and i["value"] is not None} - unavailable
+    seen = set()
+    redundant = set()
+    for q in sorted(revision["questions"], key=lambda q: q["created_at"]):
+        if q["blocking"] or q["status"] != "open" or not q["reason"].startswith(_CANDIDATE_REASON_PREFIX):
+            continue
+        prompt = q["prompt"].strip().rstrip("？?。")
+        identity = (prompt, q["expected_value_type"], q["expected_unit"], tuple(sorted(q["affected_item_ids"])))
+        if identity in seen:
+            redundant.add(q["question_id"])
+        seen.add(identity)
+        prompt = re.sub(r"（例如[^（）]*）", "", prompt)
+        # A single explicit label + value can settle a matching optional
+        # question across domains. A multi-part question stays open.
+        label = re.fullmatch(r"(?:请问|请明确)?([\w ]{2,24}?)(?:是多少|为多少|是什么)", prompt)
+        if label:
+            pattern = re.escape(label[1].strip()) + r"\s*(?:为|是|[:：=])?\s*"
+            for item in revision["items"]:
+                if (item["status"] != "user_stated" or item.get("package_id")
+                        or not isinstance(item["value"], (str, int)) or isinstance(item["value"], bool)
+                        or not item["unit"] or q["expected_unit"] not in (None, item["unit"])
+                        or q["affected_item_ids"] not in ([], [item["item_id"]])):
+                    continue
+                fact = pattern + re.escape(str(item["value"])) + r"\s*" + re.escape(item["unit"]) + r"[。.]?"
+                if any(s["kind"] == "user_text" and s["start"] == 0
+                       and re.fullmatch(fact, s["quote"].strip()) for s in item["sources"]):
+                    redundant.add(q["question_id"])
+        if "design_function" not in verified or q["affected_item_ids"]:
+            continue
+        if re.fullmatch(r"(?:这个)?(?:UART\s*)?转接板(?:具体|需要)?在什么接口或设备之间转换"
+                        r"(?:？请明确两端接口及信号类型)?", prompt, re.I):
+            if "信号" not in prompt or "uart_signals" in verified:
+                redundant.add(q["question_id"])
+    return redundant
+
+
 def sync_domain_questions(revision: dict[str, Any], inputs: dict[str, dict[str, Any]], now: str) -> None:
     from comm_board_agent.requirements.analysis import canonical_json
-    missing = assess_domains(revision, inputs)["missing_required_fields"]
+    assessment = assess_domains(revision, inputs)
+    missing = assessment["missing_required_fields"]
+    if revision.get("evidence_semantics_version", 1) >= 3:
+        redundant = redundant_suggestions(revision, assessment)
+        for question in revision["questions"]:
+            if question["question_id"] in redundant:
+                question["status"] = "cancelled"
     needed = {(f["package_id"], f["package_version"], f["domain_key"], f["requirement_key"]): f for f in missing}
     open_by_identity = {}
     for question in revision["questions"]:
@@ -516,6 +617,22 @@ def sync_domain_questions(revision: dict[str, Any], inputs: dict[str, dict[str, 
     revision["questions"].sort(key=lambda q: q["question_id"])
 
 
+_NAMED_ANSWERS = {
+    "uart_framing": {"8n1": "8N1"},
+    "channel_count": {"一路": "1", "两路": "2", "1路": "1", "2路": "2"},
+    "target_power_enabled": {"不给目标板供电": "false", "不向目标板供电": "false", "给目标板供电": "true"},
+    "target_other_power": {"目标板无其他电源": "absent", "目标板没有其他电源": "absent"},
+    "board_power_source": {"usb供电": "usb", "外部供电": "external"},
+    "usb_connector": {"type-c": "type_c", "micro-b": "micro_b", "type-a": "type_a"},
+    "usage_environment": {"室内台架": "indoor_bench", "室内台架调试": "indoor_bench"},
+    "isolation_requirement": {"不需要隔离": "not_required", "不要求电气隔离": "not_required", "需要隔离": "required"},
+}
+
+
+def named_answer(key: str, raw: str) -> str | None:
+    return _NAMED_ANSWERS.get(key, {}).get(raw.strip().rstrip("。").casefold().replace(" ", ""))
+
+
 def parse_domain_answer(question: dict[str, Any], raw_text: str, inputs: dict[str, dict[str, Any]]) -> tuple[Any, str | None]:
     from comm_board_agent.requirements.analysis import RequirementAnalysisError
     from comm_board_agent.requirements.answers import parse_free_form
@@ -523,6 +640,7 @@ def parse_domain_answer(question: dict[str, Any], raw_text: str, inputs: dict[st
     package = package_by_id(info["package_id"], info["version"])
     field = package.configuration["required_information_rules"][info["requirement_key"]]
     kind = field["value_type"]
+    raw_text = named_answer(info["requirement_key"], raw_text) or raw_text
     if kind in {"decimal", "integer", "temperature", "boolean", "framing"}:
         value, unit, _ = parse_free_form(question, raw_text)
     else:

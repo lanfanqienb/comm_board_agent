@@ -30,6 +30,17 @@ from comm_board_agent.requirements.precheck import evaluate as evaluate_precheck
 from comm_board_agent.requirements.reviews import ManualReviewRequest
 
 
+# Child rows must be removed before the revisions and inputs they refer to.
+# Only these application-owned tables can participate in a whole-project delete.
+PROJECT_TABLES = (
+    "requirement_analysis_recoveries", "requirement_analysis_failures",
+    "requirement_input_processing", "requirement_candidate_assumptions",
+    "requirement_manual_reviews", "requirement_confirmations", "requirement_previews",
+    "requirement_calculations", "requirement_revisions", "requirement_inputs",
+    "requirement_events", "requirements", "events", "projects",
+)
+
+
 class ProjectStore:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
@@ -236,6 +247,111 @@ class ProjectStore:
             if secret:
                 encoded = encoded.replace(secret, "[REDACTED_API_KEY]")
         return encoded
+
+    def list_projects(self) -> list[tuple[str, str | None]]:
+        """List IDs by recent activity, including historical and intake-only projects."""
+        timestamps = {
+            "events": "recorded_at", "requirement_events": "recorded_at",
+            "requirement_inputs": "received_at", "requirement_input_processing": "processed_at",
+            "requirement_analysis_failures": "failed_at", "requirement_analysis_recoveries": "recovered_at",
+            "requirement_previews": "json_extract(snapshot, '$.presented_at')",
+            "requirement_confirmations": "json_extract(snapshot, '$.confirmed_at')",
+            "requirement_manual_reviews": "json_extract(snapshot, '$.reviewed_at')",
+        }
+        sources = " UNION ALL ".join(
+            f"SELECT project_id, {timestamps.get(table, 'NULL')} AS activity FROM {table}"
+            for table in PROJECT_TABLES
+        )
+        with self._connect() as connection:
+            return connection.execute(
+                f"SELECT project_id, MAX(activity) AS updated FROM ({sources}) "
+                "GROUP BY project_id ORDER BY updated DESC, project_id"
+            ).fetchall()
+
+    def project_labels(self) -> dict[str, dict]:
+        """Names and archive flags are independent of immutable project IDs."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT e.project_id,e.payload FROM events e JOIN "
+                "(SELECT max(id) AS latest FROM events WHERE event_type='project_label' GROUP BY project_id) labels "
+                "ON e.id=labels.latest").fetchall()
+        return {key: json.loads(payload) for key, payload in rows}
+
+    def revision_summaries(self, project_id: str) -> list[dict]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT revision_id,revision_no,json_extract(snapshot,'$.created_at'),"
+                "json_extract(snapshot,'$.goal_text'),json_array_length(snapshot,'$.changed_item_ids') "
+                "FROM requirement_revisions WHERE project_id=? ORDER BY revision_no DESC", (project_id,))
+            return [dict(id=uid, number=num, time=time, goal=goal, changes=changes)
+                    for uid, num, time, goal, changes in rows]
+
+    @contextmanager
+    def project_lock(self, project_id: str) -> Iterator[None]:
+        """Keep a running turn from writing a deleted project back after model I/O."""
+        ProjectState(project_id=project_id)
+        locks = self.root / ".locks"
+        locks.mkdir(exist_ok=True)
+        key = hashlib.sha256(project_id.encode()).hexdigest()
+        # The OS releases the lock even on process termination. Never unlink
+        # a lock file while another process could already have it open.
+        with (locks / key).open("a+b") as handle:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise ValueError(f"项目 {project_id} 正在运行或被占用，请稍后重试。") from exc
+            yield
+
+    @staticmethod
+    def _project_stamp(connection: sqlite3.Connection, project_id: str) -> str:
+        # Each project write appends a ledger row or an auto-increment event.
+        # Include the input UUID for projects recreated before the first event.
+        markers = []
+        for table in PROJECT_TABLES:
+            marker = "input_id" if table == "requirement_inputs" else "rowid"
+            row = connection.execute(
+                f"SELECT {marker} FROM {table} WHERE project_id=? ORDER BY rowid DESC LIMIT 1",
+                (project_id,),
+            ).fetchone()
+            if row:
+                markers.append((table, row[0]))
+        if not markers:
+            raise ValueError(f"找不到项目 {project_id}。")
+        return hashlib.sha256(canonical_json([project_id, markers]).encode()).hexdigest()
+
+    def project_stamp(self, project_id: str) -> str:
+        ProjectState(project_id=project_id)
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            return self._project_stamp(connection, project_id)
+
+    def delete_project(self, project_id: str, *, expected_stamp: str) -> None:
+        """Permanently remove just the project the local user inspected."""
+        with self.project_lock(project_id), self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if self._project_stamp(connection, project_id) != expected_stamp:
+                raise ValueError("项目内容已更新，请刷新后重新确认删除。")
+            for table in PROJECT_TABLES:
+                # SQLite DDL is transactional. Other writers never see a missing
+                # guard, and any failure rolls back both rows and trigger changes.
+                guard = f"{table}_no_delete"
+                saved = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? AND name=?",
+                    (table, guard),
+                ).fetchone()
+                if saved:
+                    connection.execute(f"DROP TRIGGER {guard}")
+                connection.execute(f"DELETE FROM {table} WHERE project_id=?", (project_id,))
+                if saved:
+                    connection.execute(saved[0])
+                if connection.execute(f"SELECT 1 FROM {table} WHERE project_id=?", (project_id,)).fetchone():
+                    raise sqlite3.IntegrityError(f"项目记录删除不完整，操作已取消 ({table})")
 
     def load(self, project_id: str) -> ProjectState:
         ProjectState(project_id=project_id)  # validate before using as a lookup key
@@ -548,7 +664,7 @@ class ProjectStore:
             if (record["confirmation_id"] != confirmation_id or record["actor_id"] != actor_id
                     or record["action_id"] != action_id
                     or record["revision_id"] != revision_id or record["project_id"] != project_id
-                    or record["identity_source"] != "local_os" or record["channel"] != "cli"
+                    or record["identity_source"] != "local_os" or record["channel"] not in ("cli", "local_web")
                     or record["scope"] != "recorded_requirements"):
                 raise RequirementAnalysisError("readback_mismatch", "Confirmation row does not match its receipt")
             confirmations.append(record)
@@ -602,7 +718,10 @@ class ProjectStore:
                 "confirmations": confirmations, "manual_reviews": reviews,
                 "candidate_assumptions": candidates}
 
-    def create_requirement_preview(self, project_id: str, actor_id: str, state_builder: Any) -> dict[str, Any]:
+    def create_requirement_preview(self, project_id: str, actor_id: str, state_builder: Any, *,
+                                   channel: str = "cli") -> dict[str, Any]:
+        if channel not in ("cli", "local_web"):
+            raise ValueError("Invalid confirmation channel")
         ProjectState(project_id=project_id)
         if not actor_id:
             raise RequirementAnalysisError("unauthenticated", "Local OS identity is unavailable")
@@ -624,7 +743,7 @@ class ProjectStore:
             if readiness["confirmation_blockers"]:
                 limitations.append("当前记录存在确认阻断项，需先处理。")
             preview = {"preview_id": uuid4().hex, "project_id": project_id, "actor_id": actor_id,
-                       "identity_source": "local_os", "channel": "cli",
+                       "identity_source": "local_os", "channel": channel,
                        "revision_id": revision["revision_id"], "revision_no": revision["revision_no"],
                        "digest_algorithm": revision["digest_algorithm"], "content_digest": revision["content_digest"],
                        "scope": "recorded_requirements", "displayed_completeness_status": readiness["completeness_status"],
@@ -654,7 +773,9 @@ class ProjectStore:
     def commit_revision_confirmation(self, project_id: str, actor_id: str, *, action_id: str,
                                      preview_id: str, revision_id: str, revision_no: int,
                                      digest_algorithm: str, content_digest: str,
-                                     state_builder: Any) -> dict[str, Any]:
+                                     state_builder: Any, channel: str = "cli") -> dict[str, Any]:
+        if channel not in ("cli", "local_web"):
+            raise ValueError("Invalid confirmation channel")
         ProjectState(project_id=project_id)
         if not actor_id:
             raise RequirementAnalysisError("unauthenticated", "Local OS identity is unavailable")
@@ -670,7 +791,7 @@ class ProjectStore:
             if existing:
                 record = json.loads(existing[0])
                 if (record["project_id"] != project_id or record["actor_id"] != actor_id
-                        or record["scope"] != "recorded_requirements"):
+                        or record["scope"] != "recorded_requirements" or record["channel"] != channel):
                     raise RequirementAnalysisError("readback_mismatch", "Saved action receipt has inconsistent identity or scope")
                 if any(record[key] != value for key, value in submitted.items()):
                     raise RequirementAnalysisError("idempotency_conflict", "Action ID was used with different confirmation data")
@@ -688,7 +809,7 @@ class ProjectStore:
             if row[1] != actor_id or preview["actor_id"] != actor_id:
                 raise RequirementAnalysisError("forbidden", "Preview belongs to a different OS identity")
             if (preview["preview_id"] != preview_id or preview["project_id"] != project_id
-                    or preview["identity_source"] != "local_os" or preview["channel"] != "cli"
+                    or preview["identity_source"] != "local_os" or preview["channel"] != channel
                     or row[2] != revision_id or preview["revision_id"] != revision_id
                     or preview["revision_no"] != revision_no or preview["digest_algorithm"] != digest_algorithm
                     or preview["content_digest"] != content_digest or preview["scope"] != "recorded_requirements"
@@ -699,7 +820,7 @@ class ProjectStore:
                 raise RequirementAnalysisError("not_eligible_for_record_confirmation", "Current requirements have confirmation blockers")
             confirmation = {"confirmation_id": uuid4().hex, "project_id": project_id,
                             "action_id": action_id, "actor_type": "user", "actor_id": actor_id,
-                            "identity_source": "local_os", "channel": "cli", "preview_id": preview_id,
+                            "identity_source": "local_os", "channel": channel, "preview_id": preview_id,
                             "revision_id": revision_id, "revision_no": revision_no,
                             "digest_algorithm": digest_algorithm, "content_digest": content_digest,
                             "confirmed_at": datetime.now(timezone.utc).isoformat(),

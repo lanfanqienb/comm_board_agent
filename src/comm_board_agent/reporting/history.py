@@ -13,7 +13,9 @@ def history_entries(store: ProjectStore, project_id: str) -> list[dict[str, Any]
         kind = event["event_type"]
         payload = event["payload"]
         detail: dict[str, Any]
-        if kind == "user_prompt":
+        if kind == "local_reply":
+            detail = {"text": payload["text"]}
+        elif kind == "user_prompt":
             detail = {"text": payload.get("prompt", "")}
         elif kind == "model_response":
             messages = []

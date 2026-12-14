@@ -222,10 +222,11 @@ class RequirementsService:
                 "stale_calculation_ids": sorted(record["calculation_id"] for record in calculations
                                                 if record["calculation_id"] not in current_ids)}
 
-    def preview_revision(self) -> dict[str, Any]:
+    def preview_revision(self, *, channel: str = "cli") -> dict[str, Any]:
         """Trusted local action; ordinary model reads never create a receipt."""
         try:
-            return self.store.create_requirement_preview(self.project_id, local_os_identity(), self._state_from_view)
+            return self.store.create_requirement_preview(self.project_id, local_os_identity(), self._state_from_view,
+                                                         channel=channel)
         except RequirementAnalysisError as exc:
             return {"ok": False, "error": exc.code, "message": str(exc)}
         except (OSError, RuntimeError) as exc:
@@ -234,13 +235,14 @@ class RequirementsService:
             return {"ok": False, "error": "storage_error", "message": str(exc)}
 
     def confirm_revision(self, *, action_id: str, preview_id: str, revision_id: str,
-                         revision_no: int, digest_algorithm: str, content_digest: str) -> dict[str, Any]:
+                         revision_no: int, digest_algorithm: str, content_digest: str,
+                         channel: str = "cli") -> dict[str, Any]:
         """Confirm exactly what the same OS actor previewed at the current revision."""
         try:
             return self.store.commit_revision_confirmation(self.project_id, local_os_identity(),
                 action_id=action_id, preview_id=preview_id, revision_id=revision_id,
                 revision_no=revision_no, digest_algorithm=digest_algorithm,
-                content_digest=content_digest, state_builder=self._state_from_view)
+                content_digest=content_digest, state_builder=self._state_from_view, channel=channel)
         except RequirementAnalysisError as exc:
             response = {"ok": False, "error": exc.code, "message": str(exc)}
             if exc.code == "stale_revision":

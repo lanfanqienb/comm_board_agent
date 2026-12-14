@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import unicodedata
 from typing import Any
 from uuid import uuid4
@@ -21,6 +22,7 @@ from comm_board_agent.requirements.rules import normalize_measurement, reject_in
 from comm_board_agent.requirements.assumptions import assumption_business, checked_assumptions, apply_assumptions, sync_assumption_questions
 from comm_board_agent.requirements.domains import apply_domains, checked_bindings, domain_question_info, normalized_field_value, package_by_id, sync_domain_questions, validate_packaged_items, explicit_action
 from comm_board_agent.requirements.annotations import apply_annotations, checked_annotations
+from comm_board_agent.requirements.domains import repairs_field_evidence
 
 
 _SOURCE_ADAPTER = TypeAdapter(SourceRef)
@@ -48,9 +50,22 @@ def _chat_token(text: str) -> str:
     return text.strip().casefold().rstrip("。.!！?？")
 
 
-def is_ordinary_chat(text: str) -> bool:
+def chat_intent(text: str) -> str | None:
     """Recognize exact non-requirement phrases without swallowing mixed requests."""
-    return _chat_token(text) in {"你好", "您好", "谢谢", "谢谢你", "感谢", "现在到哪一步", "hello", "hi", "thanks", "thank you"}
+    token = _chat_token(text)
+    if token in {"你好", "您好", "谢谢", "谢谢你", "感谢", "hello", "hi", "thanks", "thank you"}:
+        return "greeting"
+    if re.fullmatch(r"(?:请问|请说一下)?(?:现在|当前|目前)?(?:项目)?(?:到哪一步|进展如何|进度如何|进度|状态|还有哪些问题|还缺什么|还需要回答什么|可以开始设计吗)(?:了|了呀|呢)?", token):
+        return "status"
+    if re.fullmatch(r"(?:我|请)?确认(?:当前|这个|本次)?(?:版本|需求|需求记录)?(?:[，, ]*可以开始设计了?)?", token):
+        return "confirmation"
+    if re.fullmatch(r"python -m comm_board_agent requirement-state --project [a-z0-9_-]+(?: \| select-string 'current_revision_id\|revision_no\|stage_status')?", token):
+        return "shell"
+    return None
+
+
+def is_ordinary_chat(text: str) -> bool:
+    return chat_intent(text) is not None
 
 
 def _unique_sorted(values: list[Any]) -> list[Any]:
@@ -236,7 +251,7 @@ _CANDIDATE_REASON_PREFIX = "分析建议（必要性尚未核验）："
 
 
 def _require_supported_snapshot(revision: dict[str, Any]) -> None:
-    if revision.get("evidence_semantics_version", 1) not in {1, 2}:
+    if revision.get("evidence_semantics_version", 1) not in {1, 2, 3}:
         raise RequirementAnalysisError("invalid_snapshot", "Unsupported evidence semantics version")
     for key in _UNSUPPORTED_COLLECTIONS:
         if revision.get(key) != []:
@@ -483,7 +498,8 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
                 raise RequirementAnalysisError("explicit_downgrade_required", "A must requirement cannot be downgraded by moving it into a risk or unknown")
             if (by_id[item_id].get("value") is not None or by_id[item_id].get("unit") is not None) and not {"value", "unit"} <= model_patch.model_fields_set:
                 raise RequirementAnalysisError("explicit_measurement_required", "Replacing an item with an existing measurement requires explicit value and unit (including null to clear)")
-            if item_signature(patch) == item_signature(by_id[item_id]):
+            if item_signature(patch) == item_signature(by_id[item_id]) and not repairs_field_evidence(
+                    current, by_id[item_id], business_fields, inputs):
                 raise RequirementAnalysisError("content_change_required", "An update must change actual item content, not just sources")
             # The prior snapshot stays immutable. Keep logical identity and
             # metadata, but replace supported fields and cite the new statement.
@@ -569,7 +585,7 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
         "risk_notes": current["risk_notes"] if current else [],
         "digest_algorithm": "req-content-v2:sha256", "created_by": "program", "created_at": now,
         "change_reason": "Validated model analysis proposal", "changed_item_ids": sorted(changed_ids),
-        "evidence_semantics_version": 2,
+        "evidence_semantics_version": 3,
     }
     business_changed = apply_annotations(proposal, revision, inputs) or business_changed
     sync_domain_questions(revision, inputs, now)

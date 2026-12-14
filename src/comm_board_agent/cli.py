@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import platform
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -15,6 +16,10 @@ from comm_board_agent.eda.cli_adapter import EdaCliAdapter, EdaCliInstallation
 from comm_board_agent.integrations.lcsc_mcp import LcscMcpClient, LcscMcpError
 from comm_board_agent.providers.openai_responses import OpenAIResponsesProvider, requirements_instructions
 from comm_board_agent.reporting.history import history_entries
+from comm_board_agent.reporting.requirements import export_report
+from comm_board_agent.requirements.guidance import questions
+from comm_board_agent.runtime.terminal import ChatSession, display_answer
+from comm_board_agent.reporting.projects import deletion_notice, local_time, project_report
 from comm_board_agent.requirements.service import RequirementsService
 from comm_board_agent.runtime.agent_loop import AgentRuntime, RunLimits
 from comm_board_agent.state.store import ProjectStore
@@ -58,6 +63,14 @@ def _doctor() -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="comm-board-agent", description="通信接口板设计验证与改版 Agent")
     subparsers = parser.add_subparsers(dest="command", required=True)
+    web = subparsers.add_parser("web", help="打开本机硬件 Agent 图形界面")
+    web.add_argument("--port", type=int, default=0, help="指定本机端口，默认自动分配")
+    web.add_argument("--no-open", action="store_true", help="仅打印本机启动链接")
+    projects = subparsers.add_parser("projects", help="列出本地项目，查看或删除一个项目", allow_abbrev=False)
+    action = projects.add_mutually_exclusive_group()
+    action.add_argument("--gui", action="store_true", help="打开项目管理窗口")
+    action.add_argument("--view", metavar="ID", help="查看指定项目的需求、对话和验收标准")
+    action.add_argument("--delete", metavar="ID", help="确认项目名后永久删除该项目的本地记录")
     subparsers.add_parser("doctor", help="检查 Python、凭据和 EDA CLI 路径")
     subparsers.add_parser("eda-read", help="直接验证 EDA CLI 只读工具")
     project_read = subparsers.add_parser("eda-project-read", help="只读查询当前 EDA 工程中的一个器件")
@@ -93,6 +106,9 @@ def build_parser() -> argparse.ArgumentParser:
     requirements_parser.add_argument("--project", required=True)
     requirement_state_parser = subparsers.add_parser("requirement-state", help="查看当前通用需求版本与门禁状态")
     requirement_state_parser.add_argument("--project", required=True)
+    report = subparsers.add_parser("requirement-report", help="离线导出当前版本的需求报告")
+    report.add_argument("--project", required=True)
+    report.add_argument("--format", choices=("html", "md"), default="html")
     confirm_parser = subparsers.add_parser("confirm-requirement", help="已停用的旧字段写入口；请使用新版需求动作")
     confirm_parser.add_argument("--project", required=True)
     confirm_parser.add_argument("--field")
@@ -123,10 +139,60 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _projects(args: argparse.Namespace) -> int:
+    if args.gui:
+        try:
+            from comm_board_agent.project_window import open_project_window
+        except ImportError:
+            print("当前 Python 缺少 Tk 图形组件，请使用 projects、--view 或 --delete。", file=sys.stderr)
+            return 2
+        return open_project_window(DATA_ROOT)
+    try:
+        store = ProjectStore(DATA_ROOT)
+        if args.delete is not None:
+            stamp = store.project_stamp(args.delete)
+            print(deletion_notice(args.delete))
+            try:
+                answer = input("项目名> ")
+            except (EOFError, KeyboardInterrupt):
+                answer = ""
+            if answer != args.delete:
+                print("已取消删除。")
+                return 1
+            store.delete_project(args.delete, expected_stamp=stamp)
+            print(f"已删除本地项目 {args.delete}。")
+        elif args.view is not None:
+            report = project_report(store, args.view)
+            print(f"{report.project_id}\n{report.overview}\n\n对话记录\n{report.dialogue}"
+                  f"\n\n验收标准\n{report.criteria}")
+        else:
+            projects = store.list_projects()
+            print(f"本地项目 · {len(projects)}")
+            for project_id, updated in projects:
+                print(f"{local_time(updated)}    {project_id}")
+            print("打开窗口用 projects --gui，查看用 projects --view ID，删除用 projects --delete ID。")
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_utf8_stdio()
     load_dotenv()
     args = build_parser().parse_args(argv)
+    if args.command == "web":
+        from comm_board_agent.web import serve
+        return serve(DATA_ROOT, args.port, args.no_open)
+    if args.command == "projects":
+        return _projects(args)
+    if args.command == "requirement-report":
+        try:
+            print(export_report(ProjectStore(DATA_ROOT), args.project, args.format))
+            return 0
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            print(f"报告导出失败。{exc}", file=sys.stderr)
+            return 2
     if args.command == "preview-revision":
         result = RequirementsService(ProjectStore(DATA_ROOT), args.project).preview_revision()
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -153,14 +219,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["ok"] else 1
     if args.command == "answer-question":
         try:
-            ProjectStore(DATA_ROOT).resolve_project_mode(args.project, "requirements")
+            store = ProjectStore(DATA_ROOT)
+            with store.project_lock(args.project):
+                store.resolve_project_mode(args.project, "requirements")
+                result = RequirementsService(store, args.project).record_clarification_answer(
+                    question_id=args.question_id, client_message_id=args.message_id, raw_text=args.text,
+                    expected_revision=args.expected_revision, expected_question_digest=args.expected_question_digest,
+                    answer_kind=args.answer_kind, expected_assumption_digest=args.expected_assumption_digest)
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        result = RequirementsService(ProjectStore(DATA_ROOT), args.project).record_clarification_answer(
-            question_id=args.question_id, client_message_id=args.message_id, raw_text=args.text,
-            expected_revision=args.expected_revision, expected_question_digest=args.expected_question_digest,
-            answer_kind=args.answer_kind, expected_assumption_digest=args.expected_assumption_digest)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result["ok"] else 1
     if args.command == "doctor":
@@ -200,15 +268,12 @@ def main(argv: list[str] | None = None) -> int:
         state.mode = project_store.resolve_project_mode(args.project)
         if state.mode == "requirements":
             view = RequirementsService(project_store, args.project).read_requirement_state(args.project)
-            revision = view["current_revision"]
             state.requirement_stage_status = view["stage_status"]
             state.current_requirement_revision_id = view["current_revision_id"]
             state.record_confirmed = view["readiness"]["record_confirmed"]
             state.completeness_status = view["readiness"]["completeness_status"]
             state.design_ready = view["readiness"]["design_ready"]
-            state.pending_questions = ([question["prompt"] for question in sorted(
-                (q for q in revision["questions"] if q["status"] == "open"),
-                key=lambda q: (not q["blocking"], q["question_id"]))] if revision else [])
+            state.pending_questions = [q["prompt"] for q in questions(view)]
             state.phase = "requirements_clarification"
         elif state.phase == "requirements_analysis":
             state.phase = "general_assistance"
@@ -222,7 +287,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for entry in entries:
                 kind = entry["type"]
-                if kind == "user_prompt":
+                if kind in {"user_prompt", "local_reply"}:
                     detail = entry["text"]
                 elif kind == "model_response":
                     detail = entry["text"] or "[模型请求工具或未返回文本]"
@@ -280,25 +345,13 @@ def main(argv: list[str] | None = None) -> int:
                 requirements_mode=mode == "requirements",
             )
             if args.command == "chat":
-                print("输入内容并按回车发送；/exit 退出。记录可用 history 命令查看。")
-                while True:
-                    try:
-                        prompt = input("你> ").strip()
-                    except (EOFError, KeyboardInterrupt):
-                        print()
-                        return 0
-                    if prompt == "/exit":
-                        return 0
-                    if not prompt:
-                        continue
-                    state = runtime.run(args.project, prompt)
-                    print(f"Agent> {state.final_text or '[暂无最终回复，请查看 history]'}")
-                    if state.status != "completed":
-                        print(f"本轮状态：{state.status}；请查看 history 后重试或恢复。")
+                return ChatSession(runtime, project_store, args.project, mode == "requirements").interact()
 
             state = runtime.run(args.project, args.prompt,
                                 task_id=args.task_id, client_message_id=args.message_id)
-        except ValueError as exc:
+            view = (RequirementsService(project_store, args.project).read_requirement_state(args.project)
+                    if mode == "requirements" else None)
+        except (ValueError, OSError, sqlite3.Error) as exc:
             print(str(exc), file=sys.stderr)
             return 2
         print(json.dumps({
@@ -308,7 +361,8 @@ def main(argv: list[str] | None = None) -> int:
             "model": state.model,
             "steps": state.steps,
             "tokens": state.input_tokens + state.output_tokens,
-            "answer": state.final_text,
+            "answer": display_answer(state, view),
+            "issue": state.last_issue,
         }, ensure_ascii=False, indent=2))
         return 0 if state.status == "completed" else 1
     return 2

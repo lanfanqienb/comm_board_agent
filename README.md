@@ -6,6 +6,40 @@
 
 UART 帧时长计算、嘉立创 EDA 只读查询和立创商城商品查询可单独使用。自主选型、原理图与 PCB 写入、ERC/DRC 和实物验证属于后续阶段。 [交接与实施计划](通用硬件Agent_交接与实施计划.md) · [验收记录](docs/acceptance.md)
 
+## 使用图形工作台
+
+在 Windows 上双击根目录的 [硬件工作台.cmd](硬件工作台.cmd)，默认浏览器会打开本机界面。保留启动窗口，结束时在该窗口按 Ctrl+C。服务只监听本机地址，每次启动会生成新的访问链接。请勿分享启动链接。浏览器标签页关闭后，可重新运行启动脚本。
+
+1. 在首页直接输入需求，或点击「新建项目」填写中文名称。左侧可以搜索、重命名、归档、恢复或删除项目。名称与终端使用的固定项目 ID 分开保存，项目 ID 可在工作台设置中查看。
+2. 每批展示最多三个问题。点击选项就会提交该答案，点击「填写回答」可手动填写。也可以在对话中同时说明多个条件。回形针支持把 60 KB 以内的 TXT、Markdown、CSV 或 JSON 放入输入框，发送前请核对内容。
+3. 右侧核对需求、待答问题和验收标准。点击某条需求可将修改请求放进输入框。窄屏下用右上角的工作台图标展开。通过「预览与确认需求」核对并确认当前版，或把报告导出到 `reports/private/`。
+4. 点击运行中的暂停按钮，会在当前模型请求和已返回的工具操作结束后、下一次调用前暂停。已发出的请求仍可能计费。出现异常可查看提示并继续运行。
+
+工作台和终端共用 `.agent-data/projects/agent.sqlite3`。查看项目、保存字段回答、预览和导出在本地完成，发送需求和恢复运行可能调用 `.env` 配置的模型。旧工具对话在工作台内只读。密钥由 Python 后端读取。
+
+新环境请先按下文安装 Python 环境，并安装带 npm 的 Node.js 22.12 或以上的 22.x 版本。首次启动脚本在缺少前端产物时自动安装依赖并构建。前端源码更新后，在项目根目录重新构建。
+
+```powershell
+npm.cmd --prefix web ci
+npm.cmd --prefix web run build
+.\.venv\Scripts\python.exe -m comm_board_agent web
+```
+
+## 查看和删除本地项目
+
+Windows 下双击根目录的 [项目管理.cmd](项目管理.cmd)。窗口按最近活动排序，支持搜索项目名。选中项目后，可以查看项目概况、对话记录和验收标准。在其他终端更新了需求后，点击「刷新」即可查看最新记录。项目管理在本机运行，无需模型密钥。
+
+删除时，选中项目，点击「删除此项目」，再输入完整项目名。确认后会永久删除该项目在本机数据库中的所有版本、输入、对话、工具记录、确认和审核。若项目正在运行或在确认期间有变化，请等待本轮结束并刷新后再操作。
+
+也可以在项目目录使用 PowerShell。下面的 `temperature-demo` 替换为列表中的项目名。
+
+```powershell
+.\.venv\Scripts\python.exe -m comm_board_agent projects
+.\.venv\Scripts\python.exe -m comm_board_agent projects --gui
+.\.venv\Scripts\python.exe -m comm_board_agent projects --view temperature-demo
+.\.venv\Scripts\python.exe -m comm_board_agent projects --delete temperature-demo
+```
+
 ## 开始澄清需求
 
 在根目录 `.env` 配好模型后，从一个新项目开始：
@@ -13,10 +47,13 @@ UART 帧时长计算、嘉立创 EDA 只读查询和立创商城商品查询可�
 ```powershell
 .\.venv\Scripts\python.exe -m comm_board_agent chat --project temperature-demo
 .\.venv\Scripts\python.exe -m comm_board_agent requirement-state --project temperature-demo
+.\.venv\Scripts\python.exe -m comm_board_agent requirement-report --project temperature-demo
 .\.venv\Scripts\python.exe -m comm_board_agent preview-revision --project temperature-demo
 ```
 
-在 `chat` 中可以先说「我想做一个电池供电的温度记录器，连续记录一个月」。`requirement-state` 显示当前条目、待答问题和设计准入状态。通过 `answer-question` 回答指定问题，再用 `preview-revision` 和 `confirm-revision` 完成当前版确认。 [完整命令示例](docs/requirements-guide.md)
+在 `chat` 中可以先说「我想做一个电池供电的温度记录器，连续记录一个月」，再直接补充「采样间隔为 10 秒」。输入「现在到哪一步了？」可在本地查看进度。`requirement-state` 显示完整记录，`answer-question` 可指定要回答的问题。正式确认仍需 `preview-revision` 和 `confirm-revision`。[完整命令示例](docs/requirements-guide.md)
+
+一次最多显示 3 个追问。输入 `/next` 换一批，`/recommend` 看建议，`/retry` 恢复中断的运行，`/report` 导出当前版需求报告。报告保存在 `reports/private/`，也可以在项目管理窗口选择项目后点击「导出需求报告」。
 
 ## 立创商城商品查询
 

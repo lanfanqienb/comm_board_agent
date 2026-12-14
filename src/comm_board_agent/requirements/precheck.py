@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
+from decimal import Decimal
 import json
 import re
 from typing import Any
 from uuid import uuid4
 
 from comm_board_agent.requirements.domains import assess_domains, package_by_id
-from comm_board_agent.requirements.rules import MAX_DECIMAL_CHARACTERS, _decimal_text
+from comm_board_agent.requirements.engineering import (
+    LEVELS, POWER, TEMPERATURE, different_levels, engineering_groups, exceeds, power_balance,
+)
 
 
 def _status(rows: list[dict[str, Any]]) -> str:
@@ -40,6 +42,14 @@ def sync_questions(revision: dict[str, Any], validations: list[dict[str, Any]]) 
             rule_id = row["rule_id"]
             if not ((rule_id == "logic_level_consistency" and row.get("reason") == "logic_level_mismatch_needs_clarification")
                     or (rule_id == "simultaneous_power_protection" and row.get("reason") == "verifiable_protection_requirement_missing")):
+                continue
+            if package["package_id"] == "generic-engineering":
+                keys = LEVELS
+                scope = "generic:" + json.dumps(package["scope"], ensure_ascii=False)
+                by_id = {item["item_id"]: item for item in revision["items"]}
+                items = {key: by_id[uid] for key, uid in zip(keys, row["operand_ids"])}
+                reason = "precheck:logic_level_consistency:" + scope + ":" + ":".join(str(items[k]["value"]) for k in keys)
+                desired[reason] = (package, rule_id, keys, items)
                 continue
             scope = package["scope"][0]
             items = {item["requirement_key"]: item for item in revision["items"]
@@ -76,6 +86,8 @@ def sync_questions(revision: dict[str, Any], validations: list[dict[str, Any]]) 
         prompt = ("两端 UART 逻辑电平不同；是否允许电平转换，或哪一端电平需要更正？"
                   if rule_id == "logic_level_consistency" else
                   "目标可能同时由其他电源供电；请明确是否允许同时供电及避免反灌的可验证要求。")
+        if package["package_id"] == "generic-engineering":
+            prompt = "两端逻辑电平不同，是否允许电平转换，或需要更正哪一端的电平？"
         revision["questions"].append({"question_id": uuid4().hex, "revision_id": revision["revision_id"],
             "project_id": revision["project_id"], "created_at": revision["created_at"],
             "requirement_key": None, "prompt": prompt,
@@ -117,7 +129,7 @@ def evaluate(revision: dict[str, Any], inputs: dict[str, dict[str, Any]]) -> tup
         rows: list[dict[str, Any]] = []
         baud = ("default_baud_rate", "max_baud_rate")
         if known(*baud):
-            bad = items[baud[0]]["value"] > items[baud[1]]["value"]
+            bad = exceeds(items[baud[0]]["value"], items[baud[1]]["value"])
             rows.append({"rule_id": "baud_order", "status": "failed" if bad else "passed"})
             if bad:
                 add_conflict("baud_order", "baud_order", baud,
@@ -127,7 +139,7 @@ def evaluate(revision: dict[str, Any], inputs: dict[str, dict[str, Any]]) -> tup
             rows.append({"rule_id": "baud_order", "status": "cannot_evaluate", "reason": "missing_or_invalid_operand"})
         logic = ("uart_logic_voltage_v", "target_io_voltage_v")
         if known(*logic):
-            mismatch = Decimal(items[logic[0]]["value"]) != Decimal(items[logic[1]]["value"])
+            mismatch = different_levels(items[logic[0]]["value"], items[logic[1]]["value"])
             if mismatch:
                 raw = " ".join(source["quote"] for source in revision["goal_source"]
                                if source["kind"] == "user_text")
@@ -144,7 +156,7 @@ def evaluate(revision: dict[str, Any], inputs: dict[str, dict[str, Any]]) -> tup
                 rows.append({"rule_id": "logic_level_consistency", "status": "passed"})
         else:
             rows.append({"rule_id": "logic_level_consistency", "status": "cannot_evaluate", "reason": "missing_or_invalid_operand"})
-        power = ("input_voltage_v", "input_current_budget_ma", "target_power_voltage_v", "target_power_current_ma")
+        power = POWER
         if not known("target_power_enabled"):
             rows.append({"rule_id": "power_budget_precheck", "status": "cannot_evaluate", "reason": "target_power_condition_unknown"})
             rows.append({"rule_id": "simultaneous_power_protection", "status": "cannot_evaluate", "reason": "target_power_condition_unknown"})
@@ -154,21 +166,12 @@ def evaluate(revision: dict[str, Any], inputs: dict[str, dict[str, Any]]) -> tup
         else:
             if known(*power):
                 try:
-                    numbers = [Decimal(items[key]["value"]) for key in power]
-                    with localcontext() as context:
-                        context.prec = min(4 * MAX_DECIMAL_CHARACTERS + 20, sum(len(n.as_tuple().digits) for n in numbers) + 10)
-                        difference = numbers[2] * numbers[3] - numbers[0] * numbers[1]
-                    result = _decimal_text(str(difference))
+                    calculation = power_balance(revision, package.package_id, package.version, items)
                 except (ArithmeticError, ValueError):
                     rows.append({"rule_id": "power_budget_precheck", "status": "cannot_evaluate", "reason": "calculation_unrepresentable"})
                 else:
-                    calculation = {"calculation_id": uuid4().hex, "project_id": revision["project_id"],
-                                   "rule_id": package.package_id + ":power_budget_precheck", "rule_version": package.version,
-                                   "operands": [{"key": key, "value": items[key]["value"], "unit": items[key]["unit"],
-                                                 "sources": items[key]["sources"]} for key in sorted(power)],
-                                   "result": result, "result_unit": "mW", "created_at": revision["created_at"]}
                     calculations.append(calculation)
-                    bad = difference > 0
+                    bad = Decimal(calculation["result"]) > 0
                     rows.append({"rule_id": "power_budget_precheck", "status": "failed" if bad else "cannot_evaluate",
                                  "reason": "necessarily_over_budget" if bad else "efficiency_and_board_consumption_unknown",
                                  "calculation_id": calculation["calculation_id"]})
@@ -190,4 +193,66 @@ def evaluate(revision: dict[str, Any], inputs: dict[str, dict[str, Any]]) -> tup
                              **({"reason": "verifiable_protection_requirement_missing"} if not protected else {})})
         validations.append({"package_id": package.package_id, "version": package.version, "scope": [scope],
                             "validation_status": _status(rows), "validation_results": rows})
+    if revision.get("evidence_semantics_version", 1) >= 3:
+        for scope, operands in engineering_groups(revision, inputs):
+            rows = _generic_checks(revision, operands, calculations, conflicts)
+            if rows:
+                validations.append({"package_id": "generic-engineering", "version": "1", "scope": scope,
+                                    "validation_status": _status(rows), "validation_results": rows})
     return validations, calculations, conflicts
+
+
+def _generic_checks(revision, items, calculations, conflicts):
+    rows = []
+    for rule, keys in (("temperature_order", TEMPERATURE), ("logic_level_consistency", LEVELS),
+                       ("power_budget_precheck", POWER)):
+        if not any(key in items for key in keys):
+            continue
+        row = {"rule_id": rule, "status": "cannot_evaluate"}
+        rows.append(row)
+        if not all(items.get(key) for key in keys):
+            row["reason"] = "missing_or_ambiguous_operand"
+            continue
+        row["operand_ids"] = [items[key]["item_id"] for key in keys]
+        values = [items[key]["value"] for key in keys]
+        sources = [s for key in keys for s in items[key]["sources"]]
+        evidence = [{"kind": "rule", "rule_id": "generic-engineering", "rule_version": "1",
+                     "clause": "validation:" + rule}]
+        if keys == POWER:
+            try:
+                record = power_balance(revision, "generic-engineering", "1", items)
+            except (ArithmeticError, ValueError):
+                row["reason"] = "calculation_unrepresentable"
+                continue
+            calculations.append(record)
+            row["calculation_id"] = record["calculation_id"]
+            if Decimal(record["result"]) <= 0:
+                row["reason"] = "efficiency_and_board_consumption_unknown"
+                continue
+            row["reason"] = "necessarily_over_budget"
+            evidence.append({"kind": "calculation", "calculation_id": record["calculation_id"]})
+            details = "最大输出功率超过理想输入功率预算。"
+        elif keys == LEVELS:
+            if not different_levels(*values):
+                row["status"] = "passed"
+                continue
+            raw = " ".join(s["quote"] for s in [*revision["goal_source"], *sources] if s["kind"] == "user_text")
+            if not _explicitly_forbids_level_conversion(raw):
+                row["reason"] = "logic_level_mismatch_needs_clarification"
+                continue
+            row["reason"] = "explicit_no_level_conversion_conflict"
+            details = "两端逻辑电平不同，且明确禁止电平转换。"
+            evidence.extend([*revision["goal_source"], *sources])
+        else:
+            if not exceeds(*values):
+                row["status"] = "passed"
+                continue
+            details = "工作温度下限高于上限。"
+            evidence.extend(sources)
+        row["status"] = "failed"
+        conflicts.append({"conflict_id": uuid4().hex, "revision_id": revision["revision_id"],
+                          "kind": rule, "affected_item_ids": sorted(row["operand_ids"]),
+                          "rule_id": "generic-engineering", "rule_version": "1",
+                          "blocking": True, "evidence": evidence, "status": "open",
+                          "resolution_sources": [], "details": details})
+    return rows

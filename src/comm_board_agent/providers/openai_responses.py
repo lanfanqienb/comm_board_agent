@@ -50,8 +50,16 @@ REQUIREMENTS_SYSTEM_INSTRUCTIONS = (
     "If the user explicitly leaves noncritical size or cost unconstrained, record a sourced "
     "noncritical_unknown_patch with impact, risk, and follow-up condition; do not create an active "
     "unscoped requirement item for that unknown. A current budget is not a cost budget. "
-    "Guide the user to answer a saved specific question through the trusted answer-question action; "
-    "ordinary chat may add new conditions but cannot automatically close that question. "
+    "Accept natural language replies directly. Map each explicit fact to a sourced item patch, including "
+    "all fields answered in one message. Quote the role as well as the value. Use separate numeric items "
+    "with units and a common impact_scope for the same circuit, even without a package. "
+    "Only ask about unresolved facts after saving. Do not re-ask facts because of redundant suggestions. "
+    "Save all relevant questions but do not enumerate them in the final reply. The local UI presents "
+    "up to three at a time. Briefly summarize changes, unresolved risks and the current stage. "
+    "When a recommendation is requested, explain the tradeoff and risk without assuming acceptance. "
+    "The optional trusted answer-question action binds an "
+    "answer to a specific question and is required for adopting assumptions. "
+    "Only local preview/confirm and review can authorize their respective actions. "
     "A model final answer does not confirm requirements, approve completeness, or allow design. "
 )
 

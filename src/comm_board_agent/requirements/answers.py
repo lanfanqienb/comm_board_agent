@@ -34,6 +34,11 @@ def parse_free_form(question: dict[str, Any], raw_text: str) -> tuple[Any, str |
         raise RequirementAnalysisError("non_answer_input", "Ordinary chat cannot answer a physical parameter question")
     kind = {"number": "decimal", "string": "text"}.get(question["expected_value_type"], question["expected_value_type"])
     unit = question["expected_unit"]
+    if (kind is None and unit is None and question.get("answer_mode") == "free_form"
+            and question.get("blocking") is False and not question.get("requirement_key")):
+        # Optional, untyped suggestions only store the user's wording. They
+        # cannot satisfy a package field or become an assumption approval.
+        kind = "text"
     if kind == "text":
         return normalize_text(raw_text), None, normalize_text(raw_text)
     if kind == "boolean":

@@ -1,4 +1,4 @@
-"""Trusted local CLI identity; callers cannot supply a claimed actor."""
+"""Local CLI and web identity. Callers cannot supply a claimed actor."""
 
 from __future__ import annotations
 

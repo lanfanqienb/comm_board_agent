@@ -29,6 +29,11 @@ class LocalRule:
 
 
 LOCAL_RULES = MappingProxyType({
+    ("generic-engineering", "1"): LocalRule("generic-engineering", "1", {
+        "validation:power_budget_precheck": "Maximum output power cannot exceed ideal available input power.",
+        "validation:logic_level_consistency": "Different endpoint levels require explicit conversion or clarification.",
+        "validation:temperature_order": "The minimum operating temperature cannot exceed the maximum.",
+    }),
     **{(package.package_id, package.version): LocalRule(package.package_id, package.version, package.rule_clauses())
        for package in DOMAIN_PACKAGES.values()},
     ("generic-clarification", "1"): LocalRule("generic-clarification", "1", {
