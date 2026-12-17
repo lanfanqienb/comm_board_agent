@@ -1,0 +1,430 @@
+.partsDesk {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.partsDesk .sysSheet,
+.partsOverview {
+  font-size: 14px;
+  text-align: left;
+}
+.partsDesk small,
+.partsOverview small,
+.shopNotice {
+  font-size: 12px;
+  color: #60777e;
+  line-height: 1.65;
+}
+.partsDesk .link,
+.partsOverview .link,
+.partActions button {
+  gap: 6px;
+  font-size: 13px;
+}
+.partsDesk svg,
+.partsOverview svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.partToolbar,
+.partActions,
+.partTags,
+.availability,
+.partTiers,
+.sourceRow,
+.partMessages span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.partToolbar {
+  justify-content: space-between;
+}
+.partToolbar > b,
+.partDetail header b {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.partToolbar > label,
+.partActions label {
+  font-size: 13px;
+  color: #4b656a;
+}
+.partTags {
+  gap: 6px;
+}
+.partTags span,
+.partFlag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #e2f2ee;
+  color: #036b60;
+  font-weight: 500;
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.partTags:empty,
+.partMessages:empty {
+  display: none;
+}
+.partMessages.working {
+  position: sticky;
+  top: 4px;
+  z-index: 3;
+}
+.partDetail {
+  scroll-margin-top: 12px;
+}
+.partsDesk .bestPrice {
+  background: #f0f9f6;
+  color: #056755;
+}
+.partMessages:not(:empty) {
+  padding: 11px 15px;
+  background: #f0faf7;
+  border-radius: 10px;
+  color: #106957;
+  border: 1px solid #c2e2db;
+  font-size: 13px;
+}
+.partMessages strong {
+  color: #a33b18;
+}
+.lookup,
+.partBody,
+.partGrid article {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lookup form {
+  display: flex;
+  gap: 10px;
+}
+.partsDesk input:not([type="checkbox"]),
+.partsDesk textarea {
+  padding: 9px 11px;
+  font: inherit;
+  border: 1px solid #cddbdd;
+  background: white;
+  border-radius: 8px;
+  color: var(--ink);
+  min-width: 0;
+  max-width: 100%;
+}
+.partsDesk input[type="number"] {
+  width: 94px;
+  padding: 6px 9px;
+}
+.partsDesk input:focus,
+.partsDesk textarea:focus {
+  outline: 2px solid #00857338;
+  border-color: #008575;
+}
+.partsDesk form input {
+  flex: 1;
+}
+.partsDesk textarea {
+  width: 100%;
+  line-height: 1.6;
+  resize: vertical;
+  min-height: 68px;
+}
+.partsDesk textarea[readonly] {
+  min-height: 175px;
+  font:
+    13px/1.6 Consolas,
+    monospace;
+}
+.lookup .seg button {
+  font-size: 13px;
+  min-height: 32px;
+  padding-inline: 10px;
+}
+.partsDesk button:disabled,
+.partsOverview button:disabled {
+  opacity: 0.55;
+}
+.partsDesk .primary,
+.partsDesk .outline {
+  height: 38px;
+  font-size: 13px;
+  padding-inline: 14px;
+  flex: none;
+}
+.partsDesk .link {
+  flex: none;
+}
+.results > .partToolbar,
+.partsOverview > .partToolbar {
+  padding: 11px 16px;
+}
+.resultLine,
+.overviewLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 16px;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  border-top: 1px solid #edf2f2;
+  padding: 14px 16px;
+  text-align: left;
+  line-height: 1.55;
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.resultLine:hover,
+.overviewLine:hover {
+  background: #f1faf8;
+}
+.resultLine b,
+.partGrid .partToolbar b,
+.overviewLine b {
+  font-size: 14px;
+  font-weight: 650;
+}
+.resultLine small,
+.overviewLine small,
+.comparison small,
+.partsDesk blockquote small {
+  display: block;
+}
+.resultLine .partFlag {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+.overviewLine {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 16px;
+}
+.overviewLine > div > div + div {
+  margin-top: 9px;
+}
+.partDetail header b,
+.partGrid .partToolbar b {
+  font:
+    600 16px/1.4 Consolas,
+    monospace;
+}
+.partDetail header {
+  flex-wrap: wrap;
+}
+.availability {
+  font-size: 13px;
+  gap: 6px 12px;
+  color: #466571;
+}
+.availability .ok {
+  color: #087761;
+}
+.partsDesk .caution,
+.availability .caution {
+  color: #99580e;
+}
+.partBody .availability {
+  background: #f0f8f6;
+  border-radius: 9px;
+  padding: 12px;
+  font-size: 14px;
+}
+.sourceRow a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #096f78;
+  font-size: 13px;
+}
+.sourceRow a svg {
+  height: 13px;
+  width: 13px;
+}
+.partMeta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 8px 12px;
+  color: #35565c;
+  font-size: 13px;
+}
+.partTiers span {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background: #f4f7fa;
+  border-radius: 6px;
+  padding: 6px 9px;
+}
+.params summary,
+.sheetEvidence summary {
+  font-weight: 600;
+  border-top: 1px solid var(--rule);
+  padding: 12px 0;
+  cursor: pointer;
+}
+.params summary small {
+  font-weight: 400;
+}
+.params > div,
+.partGrid .spec {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 1.7fr);
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #526c72;
+}
+.params > div {
+  padding: 8px 0;
+  border-top: 1px solid #eff3f3;
+}
+.params b,
+.partGrid .spec b {
+  color: #244750;
+  font-weight: 500;
+  text-align: right;
+}
+.sheetEvidence summary svg {
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.sheetEvidence > * + * {
+  margin-bottom: 10px;
+}
+.partsDesk blockquote {
+  background: #f3f7f9;
+  margin: 0;
+  border-left: 3px solid #a6c8ca;
+  padding: 10px 12px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.partGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(315px, 100%), 1fr));
+  gap: 14px;
+}
+.partGrid article.preferred {
+  border: 1.5px solid #148a7b;
+  background: linear-gradient(160deg, #effbf7, #fff 75%);
+}
+.partGrid .outline {
+  margin-top: auto;
+}
+.partGrid article p {
+  padding: 0;
+  font-size: 13px;
+}
+.comparison {
+  overflow: auto;
+  max-height: 500px;
+}
+.comparison table {
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.6;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
+}
+.comparison :is(th, td) {
+  min-width: 155px;
+  max-width: 310px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+  text-align: left;
+}
+.comparison th {
+  background: #f7fafa;
+}
+.comparison th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 100px;
+  width: 120px;
+  color: #507178;
+  font-weight: 500;
+  z-index: 1;
+}
+.comparison thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #eaf6f3;
+}
+.comparison thead th:first-child {
+  z-index: 2;
+}
+.noParts {
+  border: 1px dashed #c4d6d5;
+  border-radius: 10px;
+  padding: 18px;
+  color: #5a7277;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.partCount {
+  margin-left: auto;
+  color: var(--accent);
+}
+@container (max-width:540px) {
+  .resultLine {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    gap: 5px;
+  }
+  .resultLine > svg {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .resultLine .availability {
+    grid-column: 1;
+  }
+  .lookup,
+  .partBody,
+  .partGrid article {
+    padding: 12px;
+  }
+  .lookup form button {
+    padding-inline: 10px;
+  }
+  .lookup form button svg {
+    display: none;
+  }
+  .comparison :is(th, td) {
+    min-width: 128px;
+    padding: 9px;
+  }
+  .partsDesk .partActions {
+    gap: 10px;
+  }
+  .partsDesk input:not([type="checkbox"]) {
+    font-size: 13px;
+  }
+}
+
+.partsDesk select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  color: #244950;
+  background: #f8fbfb;
+  font-size: 13px;
+}
+.params b small {
+  display: block;
+}
+.partsDesk blockquote + blockquote {
+  margin-top: 10px;
+}

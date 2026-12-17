@@ -10,12 +10,53 @@ export type Project = {
   archived: boolean;
   updated: string | null;
 };
+export type Provider = "codex" | "api";
+export type CodexChoice = { model: string; effort: string };
+export type CodexModel = {
+  id: string;
+  label: string;
+  efforts: string[];
+  preferred: string;
+};
+export type CodexStatus = {
+  models: CodexModel[];
+  defaultModel: string | null;
+  signedIn: boolean;
+  plan: string;
+  windows: {
+    remaining: number;
+    minutes: number | null;
+    reset: number | null;
+  }[];
+  issue: string;
+};
 export type Catalog = {
+  mode?: Mode;
+  provider: Provider;
+  selection: CodexChoice;
   projects: Project[];
   model: string;
   configured: boolean;
 };
+export type Mode = "beginner" | "standard" | "expert";
+export type Decision = "defer" | "delegate" | "resume";
+export type AnswerState = {
+  id: string;
+  prompt: string;
+  text: string;
+  status: "pending" | "integrated" | "verify" | "historical";
+};
+export type AnswerReceipt = { ok: true; stored: number; pending: number };
 export type Question = {
+  optionalFact?: boolean;
+  role?: "choice" | "fact" | "engineering" | null;
+  decision?: Exclude<Decision, "resume"> | null;
+  canDelegate?: boolean;
+  canDefer?: boolean;
+  kind: string | null;
+  title: string;
+  category: string;
+  candidate: string | null;
   id: string;
   digest: string;
   prompt: string;
@@ -34,11 +75,13 @@ export type Question = {
   };
 };
 export type Detail = {
+  engineering?: import("./Engineering").Library;
   id: string;
   mode: string;
   stamp: string;
   status: string;
-  issue?: { message: string; hint: string };
+  issue?: { code: string; message: string; hint: string };
+  lastProvider?: Provider;
   pending: number;
   resumable: boolean;
   revision: number | null;
@@ -46,25 +89,67 @@ export type Detail = {
   goal: string;
   tokens: number;
   lastTokens: number;
+  usage: {
+    operations?: {title:string; count:number; input:number; output:number; time:string; unknown:number}[];
+    count: number;
+    input: number;
+    output: number;
+    recent: {
+      time: string;
+      kind: string;
+      model: string;
+      input: number;
+      output: number;
+      known: boolean;
+    }[];
+  };
   confirmed: boolean;
   eligible: boolean;
   designReady: boolean;
+  parts?:import("./parts").Entry[];
+  selections?:import("./Selection").Screening[];
+  boardConfig?:import("./BoardReview").Config;
+  preliminary?: Partial<import("./system").Snapshot> & {
+    status: "ready" | "paused" | "running" | "failed" | "outdated" | "blocked";
+    text: string;
+    message: string;
+    revision: string;
+    provider?: string;
+  } | null;
+  planning?: {
+    ready: boolean;
+    reasons: string[];
+    open: string[];
+    checks: string[];
+  } | null;
   questions: Question[];
+  answerStates?: AnswerState[];
+  laterQuestions?: Question[];
+  engineeringChecks?: string[];
   blockers: string[];
   conflicts: string[];
+  fixes: [string, string][];
+  stage: string;
+  verified: boolean;
+  needsCriteria: boolean;
   risks: string[];
+  recommendations?: string[];
+  adoptedRecommendations?: string[];
   messages: {
     user: boolean;
     text: string;
     steps: string[];
     time: string;
     question?: string;
+    fullText?: string;
   }[];
   items: {
     id: string;
     content: string;
     category: string;
+    sources: string[];
     valid: boolean;
+    adopted?: boolean;
     priority: string;
     method: string;
   }[];
@@ -80,6 +165,9 @@ export type Detail = {
     goal: string;
     time: string;
     changes: number;
+    release: string | null;
+    name: string;
+    note: string;
   }[];
 };
 export type Preview = {
@@ -91,8 +179,11 @@ export type Preview = {
 };
 export type Report = { path: string; name: string; content: string };
 export type Activity = Record<string, { steps: string[]; pausing: boolean }>;
-export async function api<T>(path: string, body?: unknown): Promise<T> {
-  const r = await fetch("/api/projects" + path, {
+export function api<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>("/projects" + path, body);
+}
+export async function request<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch("/api" + path, {
     method: body ? "POST" : "GET",
     headers: { "X-Workspace": token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,

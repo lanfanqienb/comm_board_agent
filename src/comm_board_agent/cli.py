@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 
 from comm_board_agent.eda.cli_adapter import EdaCliAdapter, EdaCliInstallation
 from comm_board_agent.integrations.lcsc_mcp import LcscMcpClient, LcscMcpError
+from comm_board_agent.providers.codex import CodexProvider
+from comm_board_agent.providers.codex_session import CodexChoice
 from comm_board_agent.providers.openai_responses import OpenAIResponsesProvider, requirements_instructions
 from comm_board_agent.reporting.history import history_entries
 from comm_board_agent.reporting.requirements import export_report
@@ -61,7 +63,7 @@ def _doctor() -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="comm-board-agent", description="通信接口板设计验证与改版 Agent")
+    parser = argparse.ArgumentParser(prog="comm-board-agent", description="通用硬件 Agent · 需求分析、器件选型和原理图复核")
     subparsers = parser.add_subparsers(dest="command", required=True)
     web = subparsers.add_parser("web", help="打开本机硬件 Agent 图形界面")
     web.add_argument("--port", type=int, default=0, help="指定本机端口，默认自动分配")
@@ -83,7 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     detail_parser.add_argument("--product-code", required=True)
     datasheet_parser = subparsers.add_parser("lcsc-datasheet", help="通过立创商城 Agent MCP 读取规格书信息")
     datasheet_parser.add_argument("--product-code", required=True)
-    run_parser = subparsers.add_parser("run", help="直接调用模型 API 并运行 Agent")
+    run_parser = subparsers.add_parser("run", help="通过 Codex 订阅或模型 API 运行 Agent")
     run_parser.add_argument("--project", required=True)
     run_parser.add_argument("--prompt", help="新任务或追加用户输入；恢复已有任务时可省略")
     run_parser.add_argument("--task-id", default="clarify-requirements", help="原始需求输入所属任务")
@@ -100,15 +102,28 @@ def build_parser() -> argparse.ArgumentParser:
     history_parser.add_argument("--json", action="store_true", help="输出经过过滤的 JSON")
     chat_parser = subparsers.add_parser("chat", help="与独立 Agent 连续对话；输入 /exit 退出")
     chat_parser.add_argument("--project", required=True)
+    for subcommand in (chat_parser, run_parser):
+        subcommand.add_argument("--provider", choices=("api", "codex"), help="指定模型服务。新终端项目默认 api，已有项目沿用上次服务")
     chat_parser.add_argument("--mode", choices=("general", "requirements"),
                              help="新工程默认 requirements；已有工程省略时沿用已保存模式")
     requirements_parser = subparsers.add_parser("requirements", help="只读查看历史 USB-UART 字段快照；不作为当前设计准入")
     requirements_parser.add_argument("--project", required=True)
     requirement_state_parser = subparsers.add_parser("requirement-state", help="查看当前通用需求版本与门禁状态")
     requirement_state_parser.add_argument("--project", required=True)
+    screen = subparsers.add_parser("select-parts", help="按已确认的系统方案查证候选并保存预选报告")
+    screen.add_argument("--project", required=True)
+    screen.add_argument("--version", type=int, required=True)
+    screen.add_argument("--module", required=True)
+    screen.add_argument("--keyword", default="")
+    screen.add_argument("--strategy",default="balanced")
+    screen.add_argument("--output-ma",dest="outputMa",type=float)
+    screen.add_argument("--quantity", type=int, default=1)
+    screen.add_argument("--location", choices=("onboard", "external"), default="onboard")
+    for limit in ("voltage", "budget", "flash", "pins"):
+        screen.add_argument("--" + limit, type=float if limit in {"voltage", "budget"} else int)
     report = subparsers.add_parser("requirement-report", help="离线导出当前版本的需求报告")
     report.add_argument("--project", required=True)
-    report.add_argument("--format", choices=("html", "md"), default="html")
+    report.add_argument("--format", choices=("html", "md", "pdf"), default="html")
     confirm_parser = subparsers.add_parser("confirm-requirement", help="已停用的旧字段写入口；请使用新版需求动作")
     confirm_parser.add_argument("--project", required=True)
     confirm_parser.add_argument("--field")
@@ -186,6 +201,27 @@ def main(argv: list[str] | None = None) -> int:
         return serve(DATA_ROOT, args.port, args.no_open)
     if args.command == "projects":
         return _projects(args)
+    if args.command == "select-parts":
+        from comm_board_agent.integrations.catalog import Catalog
+        from comm_board_agent.state import selection
+        from pydantic import ValidationError
+        try:
+            store = ProjectStore(DATA_ROOT)
+            pid = args.project
+            store.resolve_project_mode(pid, "requirements")
+            req = selection.Request(stamp=store.project_stamp(pid),
+                                    **{k: v for k, v in vars(args).items() if k in selection.Request.model_fields})
+            result = selection.run(store, pid, req, Catalog(),
+                                   lambda: RequirementsService(store, pid).read_requirement_state(pid))
+            report = next(r for r in result["reports"] if r["module"] == req.module and r["location"] == req.location)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0
+        except ValidationError:
+            print("请核对版本、数量和筛选条件。", file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     if args.command == "requirement-report":
         try:
             print(export_report(ProjectStore(DATA_ROOT), args.project, args.format))
@@ -278,7 +314,10 @@ def main(argv: list[str] | None = None) -> int:
         elif state.phase == "requirements_analysis":
             state.phase = "general_assistance"
             state.pending_questions = []
-        print(json.dumps(state.model_dump(mode="json", exclude={"conversation"}), ensure_ascii=False, indent=2))
+        output = state.model_dump(mode="json", exclude={"conversation"})
+        if state.mode == "requirements":
+            output["planning"] = view["planning"]
+        print(json.dumps(output, ensure_ascii=False, indent=2))
         return 0
     if args.command == "history":
         entries = history_entries(ProjectStore(DATA_ROOT), args.project)
@@ -317,9 +356,6 @@ def main(argv: list[str] | None = None) -> int:
               "用 answer-question 回答问题，或用 preview-revision 与 confirm-revision 确认记录。", file=sys.stderr)
         return 2
     if args.command in {"run", "chat"}:
-        if not os.getenv("OPENAI_API_KEY"):
-            print("缺少 OPENAI_API_KEY。请在本机环境变量中配置；不要在聊天中发送密钥。", file=sys.stderr)
-            return 2
         for option in ("max_steps", "max_seconds", "max_tokens") if args.command == "run" else ():
             value = getattr(args, option)
             if value is not None and value <= 0:
@@ -328,7 +364,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             project_store = ProjectStore(DATA_ROOT)
             mode = project_store.resolve_project_mode(args.project, args.mode)
+            channel = args.provider or project_store.load(args.project).last_provider or "api"
+            if channel == "codex" and mode != "requirements":
+                raise ValueError("Codex 订阅目前仅支持需求分析项目。")
+            if channel == "api" and not os.getenv("OPENAI_API_KEY"):
+                raise ValueError("缺少 OPENAI_API_KEY。请在本机配置，或使用 --provider codex。")
             runtime = AgentRuntime(
+                CodexProvider(args.project, choice=CodexChoice.load(project_store.root)) if channel == "codex" else
                 OpenAIResponsesProvider(**({"instructions": requirements_instructions(args.project),
                                            "timeout_seconds": 90.0, "max_retries": 0}
                                           if mode == "requirements" else {})),
@@ -339,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
                               include_uart_math=mode == "general",
                               lcsc_client=(LcscMcpClient() if mode == "general" and os.getenv("LCSC_AGENT_API_KEY") else None)),
                 project_store,
-                RunLimits(max_steps=getattr(args, "max_steps", None),
+                RunLimits(max_steps=getattr(args, "max_steps", None) or (6 if channel == "codex" else None),
                           max_seconds=getattr(args, "max_seconds", None),
                           max_total_tokens=getattr(args, "max_tokens", None)),
                 requirements_mode=mode == "requirements",

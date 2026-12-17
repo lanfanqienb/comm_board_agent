@@ -443,6 +443,12 @@ class ProjectStore:
     def ingest_requirement_input(self, *, project_id: str, task_id: str,
                                  client_message_id: str, raw_text: str) -> dict[str, Any]:
         """Commit an original input once; reject a reused ID with other content."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            saved = self._insert_input(connection, project_id, task_id, client_message_id, raw_text)
+        return next(item for item in self.requirement_inputs(project_id) if item["input_id"] == saved["input_id"])
+
+    def _insert_input(self, connection, project_id, task_id, client_message_id, raw_text):
         if not raw_text.strip() or not task_id.strip() or not client_message_id.strip():
             raise ValueError("Input text, task ID and client message ID must not be blank")
         # Reject invalid Unicode rather than changing text and its source offsets.
@@ -458,37 +464,34 @@ class ProjectStore:
             received_at=datetime.now(timezone.utc).isoformat(),
             content_hash=hashlib.sha256(raw_bytes).hexdigest(),
         ).model_dump(mode="json")
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute("SELECT snapshot FROM projects WHERE project_id=?", (project_id,)).fetchone()
-            saved_state = ProjectState.model_validate_json(row[0]) if row else None
-            if saved_state and saved_state.mode == "general":
-                raise ValueError("mode_conflict: general project cannot accept requirement input")
-            if saved_state is None:
-                # Claim the mode in the same write transaction as the first raw input.
-                claimed = ProjectState(project_id=project_id, mode="requirements")
-                connection.execute("INSERT INTO projects(project_id,snapshot) VALUES (?,?)",
-                                   (project_id, self._encode(claimed.model_dump(mode="json"))))
-            elif saved_state.mode is None:
-                # Retain the entire old snapshot while claiming an ambiguous legacy run.
-                saved_state.mode = "requirements"
-                connection.execute("UPDATE projects SET snapshot=? WHERE project_id=?",
-                                   (self._encode(saved_state.model_dump(mode="json")), project_id))
-            connection.execute(
-                "INSERT INTO requirement_inputs "
-                "(input_id,project_id,task_id,client_message_id,raw_text,received_at,actor,content_hash) "
-                "VALUES (:input_id,:project_id,:task_id,:client_message_id,:raw_text,:received_at,:actor,:content_hash) "
-                "ON CONFLICT(project_id,client_message_id) DO NOTHING", record,
-            )
-            cursor = connection.execute(
-                "SELECT * FROM requirement_inputs WHERE project_id=? AND client_message_id=?",
-                (project_id, client_message_id),
-            )
-            saved = dict(zip((column[0] for column in cursor.description), cursor.fetchone()))
-            if saved["task_id"] != task_id or saved["raw_text"] != raw_text:
-                raise ValueError("idempotency_conflict: message ID already belongs to another payload")
-        # Return the committed row, including the original ID and timestamp on retries.
-        return next(item for item in self.requirement_inputs(project_id) if item["input_id"] == saved["input_id"])
+        row = connection.execute("SELECT snapshot FROM projects WHERE project_id=?", (project_id,)).fetchone()
+        saved_state = ProjectState.model_validate_json(row[0]) if row else None
+        if saved_state and saved_state.mode == "general":
+            raise ValueError("mode_conflict: general project cannot accept requirement input")
+        if saved_state is None:
+            # Claim the mode in the same write transaction as the first raw input.
+            claimed = ProjectState(project_id=project_id, mode="requirements")
+            connection.execute("INSERT INTO projects(project_id,snapshot) VALUES (?,?)",
+                               (project_id, self._encode(claimed.model_dump(mode="json"))))
+        elif saved_state.mode is None:
+            # Retain the entire old snapshot while claiming an ambiguous legacy run.
+            saved_state.mode = "requirements"
+            connection.execute("UPDATE projects SET snapshot=? WHERE project_id=?",
+                               (self._encode(saved_state.model_dump(mode="json")), project_id))
+        connection.execute(
+            "INSERT INTO requirement_inputs "
+            "(input_id,project_id,task_id,client_message_id,raw_text,received_at,actor,content_hash) "
+            "VALUES (:input_id,:project_id,:task_id,:client_message_id,:raw_text,:received_at,:actor,:content_hash) "
+            "ON CONFLICT(project_id,client_message_id) DO NOTHING", record,
+        )
+        cursor = connection.execute(
+            "SELECT * FROM requirement_inputs WHERE project_id=? AND client_message_id=?",
+            (project_id, client_message_id),
+        )
+        saved = dict(zip((column[0] for column in cursor.description), cursor.fetchone()))
+        if saved["task_id"] != task_id or saved["raw_text"] != raw_text:
+            raise ValueError("idempotency_conflict: message ID already belongs to another payload")
+        return saved
 
     def requirement_inputs(self, project_id: str) -> list[dict[str, Any]]:
         ProjectState(project_id=project_id)
@@ -711,7 +714,15 @@ class ProjectStore:
                 raise RequirementAnalysisError("readback_mismatch", "Candidate is not bound to its processed input and revision")
             verify_candidate(record, by_id)
             candidates.append(record)
+        preferences = {}
+        if revision:
+            for payload, in connection.execute(
+                    "SELECT payload FROM events WHERE project_id=? AND event_type='question_decision' ORDER BY id",
+                    (project_id,)):
+                record = json.loads(payload)
+                preferences[record["question"]] = record
         return {"inputs": inputs, "current_revision": revision, "revision_ids": revision_ids,
+                "question_preferences": preferences,
                 "calculation_records": list(calculations.values()),
                 "analysis_failures": failures,
                 "analysis_recoveries": recoveries, "recoverable_errors": active,
@@ -735,7 +746,9 @@ class ProjectStore:
             readiness = state["readiness"]
             limitations = []
             if readiness["completeness_status"] not in {"verified_by_rules", "verified_by_human"}:
-                limitations.append("需求完整性尚未核验；当前操作只确认记录内容，暂不可进入方案设计。")
+                limitations.append("需求完整性尚未核验。确认仅针对本版记录，正式设计仍需核对。")
+            if any(a["status"] in ("pending", "verify") for a in state["answer_states"]):
+                limitations.append("仍有补充回答待整理或核实。确认范围以当前需求明细为准。")
             if readiness["unverifiable_must_requirements"]:
                 limitations.append("部分必须要求尚不能验收。")
             if readiness["uncovered_domains"]:
@@ -763,7 +776,8 @@ class ProjectStore:
                        "domain_context": revision["domain_context"], "applied_rule_packages": revision["applied_rule_packages"],
                        "revision_id": revision["revision_id"], "revision_no": revision["revision_no"],
                        "digest_algorithm": revision["digest_algorithm"], "content_digest": revision["content_digest"],
-                       "readiness": readiness, "completeness_assessment": state["completeness_assessment"],
+                       "readiness": readiness, "planning": state["planning"],
+                       "completeness_assessment": state["completeness_assessment"],
                        "displayed_completeness_status": preview["displayed_completeness_status"],
                        "displayed_limitations": list(limitations)}
             display["candidate_assumptions"] = [candidate for candidate in state["candidate_assumptions"]
@@ -773,7 +787,7 @@ class ProjectStore:
     def commit_revision_confirmation(self, project_id: str, actor_id: str, *, action_id: str,
                                      preview_id: str, revision_id: str, revision_no: int,
                                      digest_algorithm: str, content_digest: str,
-                                     state_builder: Any, channel: str = "cli") -> dict[str, Any]:
+                                     state_builder: Any, channel: str = "cli", major: bool = False) -> dict[str, Any]:
         if channel not in ("cli", "local_web"):
             raise ValueError("Invalid confirmation channel")
         ProjectState(project_id=project_id)
@@ -793,7 +807,7 @@ class ProjectStore:
                 if (record["project_id"] != project_id or record["actor_id"] != actor_id
                         or record["scope"] != "recorded_requirements" or record["channel"] != channel):
                     raise RequirementAnalysisError("readback_mismatch", "Saved action receipt has inconsistent identity or scope")
-                if any(record[key] != value for key, value in submitted.items()):
+                if record.get("major", False) != major or any(record[key] != value for key, value in submitted.items()):
                     raise RequirementAnalysisError("idempotency_conflict", "Action ID was used with different confirmation data")
                 return {"ok": True, "confirmation_id": record["confirmation_id"], "replayed": True,
                         "confirmation": record, "readiness": state_builder(self._requirement_view(connection, project_id))["readiness"]}
@@ -825,6 +839,8 @@ class ProjectStore:
                             "digest_algorithm": digest_algorithm, "content_digest": content_digest,
                             "confirmed_at": datetime.now(timezone.utc).isoformat(),
                             "scope": "recorded_requirements", "related_input_id": None}
+            if major:
+                confirmation["major"] = True
             encoded = canonical_json(confirmation)
             connection.execute("INSERT INTO requirement_confirmations(confirmation_id,project_id,actor_id,action_id,revision_id,snapshot) VALUES (?,?,?,?,?,?)",
                                (confirmation["confirmation_id"], project_id, actor_id, action_id, revision_id, encoded))
@@ -1106,8 +1122,22 @@ class ProjectStore:
                     details = no_change_details(proposal, current, inputs)
                     revision = current
                 else:
+                    # Keep the incoming proposal digest for idempotent replay. Derive
+                    # direct test updates under the same writer lock as the edit.
+                    from comm_board_agent.requirements.edits import complete_edit
+                    proposal = complete_edit(proposal, current, inputs)
                     revision = build_revision(proposal, current, inputs, project_id, now,
                                               self._calculation_map(connection, project_id, inputs))
+                    if revision["answers"]:
+                        from comm_board_agent.requirements.followup import answer_states
+                        from comm_board_agent.requirements.domains import assess_domains
+                        previous = {a["input_id"] for a in revision["answers"]}
+                        if any(s.get("input_id") in previous for item in revision["items"]
+                               if item["item_id"] in revision["changed_item_ids"] for s in item["sources"]):
+                            errors = assess_domains(revision, inputs)["validation_errors"]
+                            integrated = [a["id"] for a in answer_states(revision, errors) if a["status"] == "integrated"]
+                            if integrated:
+                                details = {"integrated_answers": integrated}
                 candidates = prepare_candidates(proposal, inputs, project_id, digest, current_id,
                                                 revision["revision_id"], now) if proposal.candidate_assumptions else []
             except RequirementAnalysisError as exc:
@@ -1118,7 +1148,7 @@ class ProjectStore:
                 raise
             return self._commit_requirement_decision(
                 connection, project_id, proposal.input_id, inputs, current, revision, digest, now,
-                proposal.processing_type, details, "input_no_change" if details is not None else "analysis_committed",
+                proposal.processing_type, details, "input_no_change" if proposal.processing_type == "no_change" else "analysis_committed",
                 {**({"criterion_provenance": criterion_provenance(proposal, revision)} if proposal.criterion_patches else {}),
                  **({"annotation_provenance": annotation_provenance(proposal)} if proposal.noncritical_unknown_patches or proposal.risk_note_patches else {}),
                  **({"candidate_assumption_ids": [candidate["candidate_id"] for candidate in candidates]} if candidates else {})} or None,
@@ -1240,6 +1270,10 @@ class ProjectStore:
                     (project_id,)):
                 event = json.loads(payload)
                 if event["question_id"] == question_id:
+                    # A restore may branch before the latest answer. Only use
+                    # answers that actually belong to this branch.
+                    if not any(a["answer_id"] == event["answer_id"] for a in current["answers"]):
+                        continue
                     if event["question_digest"] != fingerprint:
                         raise RequirementAnalysisError("stale_question", "Question meaning changed; the old answer cannot be reused")
                     previous_answer = next((a for a in current["answers"] if a["answer_id"] == event["answer_id"]), None)

@@ -15,7 +15,7 @@ from comm_board_agent.providers.openai_responses import (
 
 def test_custom_base_url_routes_responses_request(monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-only-token")
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://www.micuapi.ai/v1")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example.invalid/v1")
     monkeypatch.setenv("OPENAI_MODEL", "relay-model-name")
     requests: list[httpx.Request] = []
 
@@ -38,7 +38,7 @@ def test_custom_base_url_routes_responses_request(monkeypatch) -> None:
 
     assert len(requests) == 1
     request = requests[0]
-    assert str(request.url) == "https://www.micuapi.ai/v1/responses"
+    assert str(request.url) == "https://gateway.example.invalid/v1/responses"
     assert request.headers["authorization"] == "Bearer test-only-token"
     body = json.loads(request.content)
     assert body["model"] == "relay-model-name"

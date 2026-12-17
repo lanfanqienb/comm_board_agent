@@ -1,0 +1,291 @@
+.review .calcButton {
+  margin-left: auto;
+  font-size: 13px;
+}
+.quickEstimate,
+.estIntro,
+.estButtons,
+.pageRange,
+.estTitle,
+.estNumber,
+.estGrid nav button,
+.pageChoices label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.quickEstimate,
+.estIntro,
+.estimateResult {
+  background: #f0f9f7;
+  border: 1px solid #d5ebe5;
+  border-radius: 12px;
+  padding: 14px;
+}
+.quickEstimate {
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 4px 0 10px;
+}
+.quickEstimate svg,
+.estIntro svg,
+.estimates .good {
+  color: #00796e;
+}
+.quickEstimate svg:last-child {
+  margin-left: auto;
+}
+.quickEstimate small,
+.estIntro small,
+.estimates small,
+.pdfImport small {
+  font-size: 12px;
+  color: #5f737d;
+  line-height: 1.65;
+}
+.quickEstimate small,
+.estIntro small {
+  display: block;
+}
+.estimates,
+.pdfImport {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.estimates .estHint {
+  margin: 9px 0 3px;
+  padding-inline: 5px;
+}
+.estGrid {
+  display: grid;
+  grid-template-columns: 178px minmax(0, 1fr);
+  gap: 22px;
+  margin: 18px 0;
+}
+.estGrid nav {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-right: 1px solid var(--line);
+  padding-right: 14px;
+}
+.estGrid nav button {
+  padding: 11px;
+  justify-content: space-between;
+  font-weight: 500;
+  border-radius: 9px;
+}
+.estGrid nav button:hover,
+.estGrid nav button[aria-pressed="true"] {
+  background: #e3f4f0;
+  color: #057568;
+}
+.estGrid nav button[aria-pressed="true"] {
+  font-weight: 650;
+}
+.estGrid svg,
+.pageRange svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.estTitle {
+  justify-content: space-between;
+  font-size: 16px;
+}
+.estTitle button {
+  font-size: 13px;
+}
+.estimates .estFormula {
+  margin: 5px 0 14px;
+}
+.estInputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.estInputs > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.estInputs label {
+  font-size: 13px;
+}
+.estNumber,
+.pageRange input {
+  border-radius: 8px;
+  border: 1px solid #ccdadd;
+  background: white;
+}
+.estNumber:focus-within {
+  border-color: #008579;
+  box-shadow: 0 0 0 2px #00857922;
+}
+.estNumber input,
+.estNumber select,
+.pageRange input {
+  font: inherit;
+  color: inherit;
+  padding: 9px;
+}
+.estNumber input,
+.estNumber select {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+.estNumber input {
+  width: 100%;
+  flex: 1;
+  outline: none;
+}
+.estNumber select,
+.estNumber span {
+  color: #4f646e;
+  font-size: 13px;
+}
+.estNumber span {
+  padding-right: 14px;
+}
+.estButtons,
+.pageRange,
+.fileActions {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.estButtons .link {
+  font-size: 13px;
+}
+.estimateResult {
+  margin-top: 15px;
+}
+.estimateResult dl {
+  margin: 10px 0;
+}
+.estimateResult dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1.95;
+}
+.estimateResult dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  margin: 0;
+  text-align: right;
+}
+.estimates .estNote {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.estimates p.red,
+.pdfImport p.red {
+  color: #a73921;
+}
+.pageRange input {
+  width: 75px;
+}
+.pageChoices {
+  max-height: 43dvh;
+  overflow: auto;
+  margin-top: 15px;
+}
+.pageChoices label {
+  padding: 9px 0;
+  cursor: pointer;
+}
+.pageChoices pre {
+  height: auto;
+  max-height: 22dvh;
+  background: #f7fafb;
+  white-space: pre-wrap;
+  overflow: auto;
+  line-height: 1.65;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .estGrid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .estGrid nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: none;
+    padding: 0;
+  }
+  .estGrid nav button {
+    font-size: 13px;
+    background: #f5f8f9;
+    gap: 2px;
+  }
+  .estInputs {
+    grid-template-columns: 1fr;
+  }
+  .estIntro {
+    padding: 10px;
+  }
+  .estButtons button {
+    font-size: 13px;
+  }
+}
+
+.usageLink {
+  font-size: inherit;
+  gap: 3px;
+}
+.usageLink:hover {
+  color: var(--accent);
+}
+.usageRow {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  line-height: 1.65;
+}
+.usageRow small {
+  color: #637581;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 500px) {
+  .bottom .usageLink svg {
+    display: none;
+  }
+}
+
+.starterField {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.starterField b {
+  font-size: 13px;
+  margin-right: 5px;
+}
+.starterField .outline {
+  font-size: 13px;
+  padding: 6px 10px;
+  min-height: 0;
+}
+.starterField .outline[aria-pressed="true"] {
+  background: #e3f4f0;
+  border-color: #72c6b8;
+  color: #00796e;
+}
+.starterField input.nameInput {
+  width: 100%;
+  margin: 0;
+}
+.starters .estimateResult {
+  line-height: 1.8;
+}

@@ -4,15 +4,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
-from comm_board_agent.requirements.domains import redundant_suggestions
+from comm_board_agent.requirements.decisions import plan, controller_question
 
 BATCH_SIZE = 3
-_ORDER = ("design_function", "target_power_enabled", "board_power_source", "input_voltage_v",
-          "input_current_budget_ma", "target_power_voltage_v", "target_power_current_ma",
-          "target_other_power", "target_io_voltage_v", "uart_logic_voltage_v", "channel_count",
-          "uart_signals", "default_baud_rate", "max_baud_rate", "uart_framing",
-          "isolation_requirement", "usb_connector", "host_os_families", "usage_environment")
 _LABELS = {
+    "channel_count": "需要几路独立串口？",
+    "uart_framing": "串口每次怎样收发数据？请选择帧格式。",
+    "target_io_voltage_v": "目标设备的串口信号电平是多少？",
+    "uart_logic_voltage_v": "转接板的串口信号电平是多少？",
+    "default_baud_rate": "串口默认使用多快的速度？",
+    "max_baud_rate": "最高需要支持多快的速度？",
+    "target_power_voltage_v": "目标板需要多高的供电电压？",
+    "target_power_current_ma": "目标板最多需要多少电流？",
     "design_function": "两端分别接什么设备，使用哪种接口？",
     "target_power_enabled": "需要给目标板供电吗？",
     "board_power_source": "接口板由 USB 还是外部电源供电？",
@@ -35,31 +38,7 @@ class Advice:
 
 
 def questions(view):
-    revision = view["current_revision"]
-    if not revision:
-        return []
-    hidden = redundant_suggestions(revision, view["completeness_assessment"])
-
-    def rank(q):
-        key = q["requirement_key"]
-        if q["reason"].startswith("precheck:"):
-            priority = -2
-        elif q["reason"] == "generic:empty_record_scope":
-            priority = -1
-        elif key in _ORDER:
-            priority = _ORDER.index(key)
-        elif re.search("用途|功能|连接对象|接口类型|两端", q["prompt"]):
-            priority = 0
-        elif re.search("供电|电池|电压|负载|电流|续航", q["prompt"]):
-            priority = 2
-        elif re.search("采样|精度|范围|间隔", q["prompt"]):
-            priority = 5
-        else:
-            priority = len(_ORDER)
-        return not q["blocking"], priority, q["created_at"], q["prompt"], q["question_id"]
-
-    return sorted((q for q in revision["questions"] if q["status"] == "open"
-                   and q["question_id"] not in hidden), key=rank)
+    return plan(view).current
 
 
 def question_text(q):
@@ -96,6 +75,32 @@ def advice(view, q):
         return Advice("先看是否要脱离主机工作。需要离线运行时，评估外部供电。")
     if key in ("input_voltage_v", "target_io_voltage_v", "target_power_voltage_v", "target_power_current_ma"):
         return Advice("以对应设备的规格或实测值为准，供电电压与信号电平要分开确认。")
+    hint = q.get("decision")
+    if hint:
+        from comm_board_agent.requirements.answers import parse_free_form
+        from comm_board_agent.requirements.analysis import RequirementAnalysisError
+        choice = hint["recommendation"]
+        # Even a mislabelled model suggestion cannot invent ownership, evidence
+        # or permission. Such facts require an independent user response.
+        if choice and re.search(
+            r"已(?:有|经|买|购|确认|核实|验证|测试|实测)|(?:尚|还)?(?:没|未)(?:有|买|购)|手头|实测|授权|通过验收"
+            r"|确认需求|开始绘图|已批准|我有|必须使用|不得超过|硬性限制|(?:already|verified|confirmed|approved)\b",
+            choice, re.I,
+        ):
+            choice = None
+        from comm_board_agent.requirements.stages import unprovided
+        from comm_board_agent.requirements.decisions import user_evidence
+        if choice and unprovided(choice, user_evidence(revision)):
+            choice = ("沿用已指定的主控系列，按接口和资源需求确定具体型号"
+                      if controller_question(q["prompt"]) and re.search(r"STM32|GD32|ESP32|CH32|nRF52",
+                                                                         user_evidence(revision), re.I)
+                      else None)
+        if choice:
+            try:
+                parse_free_form(q, choice)
+            except RequirementAnalysisError:
+                choice = None
+        return Advice(q["reason"].removeprefix("分析建议（必要性尚未核验）："), choice)
     prompt = q["prompt"]
     if re.search("采样间隔|记录间隔|采样频率|采样周期", prompt):
         if "温度" in revision["goal_text"] and not re.search("精度|量程|误差|范围", prompt):
@@ -108,6 +113,12 @@ def advice(view, q):
             return Advice("若只观察缓慢的室温变化，可先考虑每分钟一次。" + duration +
                           "短时温度突变可能被漏掉，需缩短间隔。", choice)
         return Advice("先确定不能漏掉的最短变化持续多久，再选能捕捉它的采样间隔。")
+    if controller_question(prompt):
+        return Advice("课程或已有芯片会限制接口和开发工具。没有指定型号时，可让我按资料、成本和扩展需求推荐。")
+    if re.search("电机|编码器|舵机", prompt):
+        return Advice("型号和实际负载会影响驱动、电源与反馈接口。提供手头型号即可，额定和启动参数留给我查证。")
+    if re.search("供电方式|电源来源|如何供电|供电来源", prompt):
+        return Advice("是否需要离开电脑独立工作，会改变电源和充电电路。")
     if re.search("电池|续航", prompt):
         return Advice("先明确能否中途充电，再按采样、待机和写入各自的耗时估算续航。")
     if re.search("保存|导出|存储", prompt):
@@ -118,6 +129,8 @@ def advice(view, q):
         return Advice("分别列出持续值、峰值及峰值持续时间，避免只按平均值估算。")
     if re.search("用途|功能|对象|两端|转换", prompt):
         return Advice("先描述谁连接谁、输入是什么、希望得到什么结果，暂时不必指定芯片。")
+    if q.get("impact") and not q["blocking"]:
+        return Advice("会影响" + "、".join(q["impact"])[:120])
     return None
 
 
@@ -158,7 +171,9 @@ def recommendations(view, batch):
     for candidate in [c for c in view["candidate_assumptions"] if c["current_revision"]][:3]:
         lines.append(f"模型候选（未采纳）  {candidate['statement']}\n   风险  {candidate['risk']}")
     if len(lines) == 1:
-        if view["readiness"]["unverifiable_must_requirements"]:
+        if view.get("planning", {}).get("ready") and not view["readiness"]["design_ready"]:
+            lines.append("可以先讨论初步方案，保留备选和待核实条件。正式设计仍需单独核对。")
+        elif view["readiness"]["unverifiable_must_requirements"]:
             lines.append("建议先补齐必须项的验收标准，明确检查方法、通过条件和预期证据。")
         elif view["readiness"]["design_ready"]:
             lines.append("当前已具备设计准入条件，建议先用 /report 导出这一版供核对。")

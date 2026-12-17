@@ -9,7 +9,7 @@ from decimal import Decimal, localcontext
 import re
 from uuid import uuid4
 
-from comm_board_agent.requirements.rules import MAX_DECIMAL_CHARACTERS, _decimal_text, normalize_measurement
+from comm_board_agent.requirements.rules import MAX_DECIMAL_CHARACTERS, UNIT_NORMALIZERS, _decimal_text, normalize_measurement
 
 
 POWER = ("input_voltage_v", "input_current_budget_ma", "target_power_voltage_v", "target_power_current_ma")
@@ -26,6 +26,31 @@ _ROLES = {
     TEMPERATURE[1]: ("°C", r"(?:工作温度上限|最高工作温度)"),
 }
 _MEASUREMENT = r"\s*(?:为|是|[:：=]|最多|不超过)?\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(mV|V|mA|A|°C)"
+
+_VALUE = r"(?:[5-9][NEO](?:1\.5|1|2)|[一二两三四八](?=\s*路)|[+-]?(?:\d+(?:\.\d+)?|\.\d+))"
+_UNIT = r"(?:mA|A|mV|V|bps|°C|mm|路)"
+_REPLACEMENT = re.compile(
+    rf"(?<![A-Za-z0-9_.])(?:(?:从|由|(?i:from))\s*)?{_VALUE}(?:\s*(?P<old>{_UNIT}))?\s*"
+    r"(?:改成|改为|改到|调整为|调整到|调整至|更改为|换成|→|->|(?i:\bto)\s+)\s*"
+    rf"(?P<new>(?:最多|不超过)?\s*{_VALUE}(?:\s*(?P<unit>{_UNIT}))?)(?![A-Za-z0-9_.])"
+)
+
+
+def current_assertion(clause: str, start: int, end: int) -> str | None:
+    """Keep only the new operand of one fully cited, same-dimension change."""
+    matches = list(_REPLACEMENT.finditer(clause))
+    if not matches:
+        return clause[start:end]
+    if len(matches) != 1:
+        return None
+    change = matches[0]
+    if (start > change.start() or end < change.end()
+            or re.search(r"能否|假设|建议|考虑|计划|比如|例如|是否|如果|未确定|不确定|不要|不把|暂不|不改|[?？]", clause)):
+        return None
+    old, new = change.group("old", "unit")
+    if old and UNIT_NORMALIZERS.get(old, (old,))[0] != UNIT_NORMALIZERS.get(new, (new,))[0]:
+        return None
+    return clause[start:change.start()] + change.group("new") + clause[change.end():end]
 
 
 def exceeds(lower, upper):
@@ -49,7 +74,7 @@ def power_balance(revision, rule, version, items):
             "result": _decimal_text(str(difference)), "result_unit": "mW", "created_at": revision["created_at"]}
 
 
-def _role(item, inputs):
+def _role(item, inputs, evidence_semantics_version):
     # Match the entire original clause, not a cropped quote that hides a
     # negation, qualifier, conflicting number or an unrelated circuit.
     roles = set()
@@ -62,6 +87,10 @@ def _role(item, inputs):
             start = clause.start() + len(clause.group()) - len(clause.group().lstrip())
             if not text or source["start"] > start or source["end"] < start + len(text):
                 continue
+            if evidence_semantics_version >= 4:
+                text = current_assertion(text, 0, len(text))
+                if not text:
+                    continue
             for key, (unit, label) in _ROLES.items():
                 if item["unit"] != unit:
                     continue
@@ -86,7 +115,7 @@ def engineering_groups(revision, inputs):
         scope = item["impact_scope"]
         if len(scope) > 1 or (not scope and len(revision["domain_context"]["domains"]) > 1):
             continue
-        key = _role(item, inputs)
+        key = _role(item, inputs, revision.get("evidence_semantics_version", 1))
         if key:
             group = groups.setdefault(tuple(scope), {})
             group[key] = item if key not in group else None

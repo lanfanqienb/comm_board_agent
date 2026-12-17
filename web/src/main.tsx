@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { lazy, Suspense, useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Plus,
@@ -36,8 +36,14 @@ import {
 } from "lucide-react";
 import {
   api,
+  request,
+  type CodexStatus,
+  type CodexChoice,
+  type Provider,
   subscribe,
   type Preview,
+  type Decision,
+  type AnswerReceipt,
   type Question,
   type Detail,
   type Report,
@@ -45,9 +51,27 @@ import {
   type Project,
   type Activity as Jobs,
 } from "./api";
-import { Modal, Bubbles, ReviewPanel, Batch } from "./Workbench";
+import { Modal, Bubbles, ReviewPanel, SavedAnswers, Stages, Preliminary } from "./Workbench";
+import { answerProgress, answerReceipt, prepareTurn, projectName, type Turn } from "./reviewFlow";
+import { automaticPlan, consultPrefill, preliminaryState, progress } from "./planning";
+import { Versions, versionTitle } from "./Versions";
+import { Batch, modes } from "./Guided";
+import {
+  shownIds, visibleQuestions, selection, empty, retainAnswers, decisionPayload, type Inputs, type Selection,
+} from "./questionFlow";
+import type { Mode } from "./api";
+import { Engineering } from "./Engineering";
+import { Starters } from "./Starters";
+import { PdfPages } from "./PdfPages";
 import { Board } from "./Board";
+import { Services, accountText, modelText } from "./Services";
 import "./style.css";
+import "./guided.css";
+import "./engineering.css";
+import { snapshot, recommendMessage, type Change } from "./system";
+import "./system.css";
+
+const SystemPanel = lazy(() => import("./SystemPanel"));
 
 const examples = [
   {
@@ -75,16 +99,24 @@ type Popup =
   | "label"
   | "delete"
   | "report"
+  | "starters"
+  | "usage"
+  | "engineering"
+  | "pdf"
   | "preview"
   | "versions"
   | "adopt"
   | "new";
 const titles = {
+  starters: "项目引导库",
   settings: "工作台设置",
   help: "使用帮助",
   label: "重命名项目",
   delete: "永久删除项目",
   report: "导出需求报告",
+  usage: "项目 Token 用量",
+  engineering: "工程试算",
+  pdf: "选择 PDF 摘录",
   preview: "预览当前需求",
   versions: "版本记录",
   adopt: "核对设计假设",
@@ -92,15 +124,28 @@ const titles = {
 };
 function App() {
   const [catalog, setCatalog] = useState<Catalog>({
+    provider: "codex",
+    selection: { model: "", effort: "" },
     projects: [],
     model: "",
     configured: false,
   });
+  const [account, setAccount] = useState<CodexStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const codex = catalog.provider === "codex";
+  const service = codex
+    ? modelText(account, catalog.selection)
+    : "API · " + catalog.model;
+  const ready = codex ? account?.signedIn : catalog.configured;
+  const overLimit = codex && account?.windows.some((w) => w.remaining === 0);
   const [d, setDetail] = useState<Detail | null>(null);
   const [busy, setBusy] = useState(false);
   const [jobs, setJobs] = useState<Jobs>({});
+  const [estimateKind, setEstimateKind] = useState<string>();
   const [popup, show] = useState<Popup | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [pdf, setPdf] = useState<File | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [assume, setAssume] = useState<Question | null>(null);
   const [problem, setProblem] = useState("");
@@ -112,7 +157,14 @@ function App() {
   const [name, setName] = useState("");
   const [text, setText] = useState("");
   const [pending, setPending] = useState("");
-  const [index, setIndex] = useState(0);
+  const [mode, setMode] = useState<Mode>("beginner");
+  const [major, setMajor] = useState(false);
+  const [consult, setConsult] = useState(false);
+  const [advancing, setAdvancing] = useState(false);
+  const [selections, setSelections] = useState<Record<string, Inputs>>({});
+  const inputs = d?.revisionId ? selections[d.revisionId] || empty : empty;
+  const visible = d ? visibleQuestions(d, inputs) : [];
+  const staged = Object.values(inputs.answers).some((v) => v.trim());
   const [width, setWidth] = useState(innerWidth);
   const [sidebar, setSide] = useState(innerWidth > 880);
   const [review, setReview] = useState(innerWidth > 1130);
@@ -121,7 +173,9 @@ function App() {
   const box = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const draft = useRef<Record<string, string>>({});
+  const revealPlan = useRef(false);
+  const runningProject = useRef<string | null>(null);
+  const draft = useRef<Record<string, { text: string; consult: boolean }>>({});
   const project = catalog.projects.find((p) => p.id === d?.id);
   const job = d ? jobs[d.id] : null;
   const blocked = busy || !!job;
@@ -132,6 +186,37 @@ function App() {
       !pending &&
       d.mode === "requirements");
   const isReq = d?.mode === "requirements";
+  const current = d ? progress(d) : null;
+  const plan = d ? preliminaryState(d) : null;
+  const scheme = snapshot(d);
+  const [stage,setStage]=useState(1);
+  const panelOpen=!!scheme && stage>1 && review && !welcome;
+  function openStage(n:number) {
+    setStage(n);
+    setReview(true);
+    if(n>1 || innerWidth<=880) setSide(false);
+  }
+  useEffect(()=>{
+    if (scheme) {
+      setStage(scheme.handoff?3:2);
+      setSide(false);
+      setReview(innerWidth>760);
+    } else {
+      setStage(1);
+      if (innerWidth<=1130) setReview(false);
+    }
+  },[d?.id,scheme?.version]);
+  function changeArchitecture(change:Change) {
+    if (!d || !scheme || blocked) return;
+    if (staged) return setProblem("请先保存或清除尚未提交的选择，再调整方案。");
+    task(async()=>{
+      await api("/"+d.id+"/architecture",{...change,stamp:d.stamp,version:scheme.version});
+      await Promise.all([load(d.id),sync()]);
+      openStage(change.action==="approve"?3:2);
+      notify(change.action==="approve"?"方案已确认，已生成选型任务":"系统方案已另存为新版本");
+    });
+  }
+  const switched = d?.lastProvider && d.lastProvider !== catalog.provider;
   const list = catalog.projects.filter(
     (p) =>
       p.archived === archived &&
@@ -153,6 +238,52 @@ function App() {
     setCatalog(result);
     return result;
   }
+  async function checkAccount(login = false) {
+    if (checking || signingIn) return;
+    if (login) setSigningIn(true);
+    else setChecking(true);
+    try {
+      const result = await request<CodexStatus>(
+        login ? "/codex/login" : "/codex",
+        login ? {} : undefined,
+      );
+      setAccount(result);
+    } catch (e) {
+      if (login) error(e);
+      else
+        setAccount({
+          signedIn: false,
+          plan: "",
+          windows: [],
+          issue: "service",
+          models: [],
+          defaultModel: null,
+        });
+    } finally {
+      setChecking(false);
+      setSigningIn(false);
+    }
+  }
+  function choose(provider: Provider) {
+    if (provider === catalog.provider) return;
+    task(async () => {
+      await request("/provider/" + provider, {});
+      setCatalog((old) => ({ ...old, provider }));
+      notify(
+        provider === "codex" ? "已切换到 Codex 订阅" : "已切换到按量计费的 API",
+      );
+    });
+  }
+  function applyModel(choice: CodexChoice) {
+    task(async () => {
+      const selection = await request<CodexChoice>("/codex/selection", {
+        choice,
+        previous: catalog.selection,
+      });
+      setCatalog((old) => ({ ...old, selection }));
+      notify("已保存模型设置，下次发送或恢复时生效");
+    });
+  }
   async function task(fn: () => Promise<void>) {
     if (busy) return;
     setProblem("");
@@ -169,10 +300,22 @@ function App() {
   }
   async function load(pid: string) {
     const next = await api<Detail>("/" + pid);
-    setDetail(next);
-    setIndex(0);
-    sessionStorage.selected = pid;
+    applyDetail(next);
     return next;
+  }
+  function applyDetail(next: Detail) {
+    if (next.id !== d?.id) setConsult(false);
+    if (d?.id === next.id && d.revisionId)
+      setSelections((prev) => {
+        const prior = prev[d.revisionId];
+        if (!prior) return prev;
+        const copy = { ...prev };
+        delete copy[d.revisionId];
+        copy[next.revisionId] = retainAnswers(d, next, prior);
+        return copy;
+      });
+    setDetail(next);
+    sessionStorage.selected = next.id;
   }
   function focus(s: string) {
     setText(s);
@@ -182,21 +325,23 @@ function App() {
     }, 20);
   }
   function home() {
-    draft.current[d?.id || ""] = text;
+    draft.current[d?.id || ""] = { text, consult };
+    setConsult(draft.current[""]?.consult || false);
     setDetail(null);
     sessionStorage.removeItem("selected");
     setArchived(false);
     search("");
     setMenu("");
     setProblem("");
-    focus(draft.current[""] || "");
+    focus(draft.current[""]?.text || "");
     if (innerWidth <= 880) setSide(false);
   }
   function select(id: string) {
     task(async () => {
-      draft.current[d?.id || ""] = text;
+      draft.current[d?.id || ""] = { text, consult };
       await load(id);
-      setText(draft.current[id] || "");
+      setText(draft.current[id]?.text || "");
+      setConsult(draft.current[id]?.consult || false);
       if (innerWidth <= 880) setSide(false);
       setReview(innerWidth > 1130);
     });
@@ -208,21 +353,28 @@ function App() {
   }
   useEffect(() => {
     function resize() {
-      if (width > 880 !== innerWidth > 880) setSide(innerWidth > 880);
-      if (width > 1130 !== innerWidth > 1130) setReview(innerWidth > 1130);
+      if (width > 880 !== innerWidth > 880) setSide(innerWidth > 880 && stage===1);
+      if (width > 1130 !== innerWidth > 1130 && stage !== 4) setReview(innerWidth > 1130);
       setWidth(innerWidth);
     }
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
-  }, [width]);
-  function jump(i: number) {
-    setIndex(i);
+  }, [width,stage]);
+  function jump(id: string) {
     if (innerWidth <= 1130) setReview(false);
-    scroll();
+    requestAnimationFrame(() => {
+      const field = document.getElementById("question-" + id);
+      const group=field?.closest("details");
+      if (group) group.open=true;
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center" });
+    });
   }
   useEffect(() => {
     task(async () => {
       const c = await sync();
+      setMode(c.mode || "beginner");
+      if (c.provider === "codex") void checkAccount();
       const p = c.projects.find((x) => x.id === sessionStorage.selected);
       if (p) {
         setArchived(p.archived);
@@ -234,6 +386,26 @@ function App() {
   useEffect(() => {
     scroll();
   }, [d?.id, d?.messages.length, pending]);
+  useEffect(() => {
+    // A reload can reconnect while a job is running. The originating window
+    // already refreshes in its request's finally block.
+    if (job) {
+      runningProject.current = busy && plan?.status !== "running" ? null : d?.id || null;
+    } else if (d && runningProject.current === d.id && !busy) {
+      runningProject.current = null;
+      revealPlan.current = true;
+      task(async () => { await Promise.all([load(d.id), sync()]); });
+    }
+  }, [job, d?.id]);
+  useEffect(() => {
+    if (busy || job || pending || advancing || !revealPlan.current) return;
+    revealPlan.current = false;
+    if (plan && plan.status !== "outdated") {
+      requestAnimationFrame(() => {
+        document.getElementById("preliminary")?.scrollIntoView({ block: "start" });
+      });
+    }
+  }, [busy, job, pending, advancing, plan?.status]);
   useEffect(() => {
     if (box.current) {
       box.current.style.height = "auto";
@@ -255,12 +427,13 @@ function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSide(true);
+        if(panelOpen) setReview(false);
         setTimeout(() => document.getElementById("search")?.focus(), 30);
       }
     }
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [popup]);
+  }, [popup,panelOpen]);
 
   async function create(title: string) {
     const { id } = await api<{ id: string }>("", { name: title });
@@ -270,6 +443,7 @@ function App() {
     return load(id);
   }
   function manage(action: Popup, p?: Project) {
+    if (action === "settings") void checkAccount();
     setProblem("");
     setTarget(p || null);
     setName(action === "label" ? p!.name : "");
@@ -284,7 +458,7 @@ function App() {
   ) {
     task(async () => {
       if (op === "new") {
-        draft.current[d?.id || ""] = text;
+        draft.current[d?.id || ""] = { text, consult };
         await create(name.trim());
         focus("");
         setReview(innerWidth > 1130);
@@ -315,38 +489,73 @@ function App() {
       show(null);
     });
   }
-  function send(retry = false) {
-    if (blocked || (!retry && !text.trim())) return;
-    const prompt = retry ? null : text.trim();
+  function send(kind: Turn = "message") {
+    if (blocked || (kind === "organize" && staged)) return;
+    if (kind==="message" && !consult && d?.revisionId && recommendMessage(text) && !d.pending && !d.resumable) {
+      if (scheme && !staged) openStage(scheme.handoff?3:2);
+      else advance(selection(visible,inputs,true));
+      setText("");
+      return;
+    }
+    const turn = prepareTurn(kind, d, text, consult);
+    if (!turn) return;
+    const { prompt, useComposer } = turn;
     task(async () => {
-      const active =
-        d ||
-        (await create(
-          prompt!
-            .replace(/^(我想|我要|请帮我|我需要)(做|设计)?(一个|一块)?/, "")
-            .replace(/\s+/g, " ")
-            .slice(0, 26) || "新项目",
-        ));
-      if (!retry) {
+      const autoPlan = automaticPlan(kind, turn.consult);
+      revealPlan.current = autoPlan;
+      const active = d || (await create(projectName(prompt!)));
+      if (prompt) setPending(prompt);
+      if (useComposer) {
         setText("");
-        setPending(prompt!);
         delete draft.current[d?.id || ""];
       }
       try {
         await api("/" + active.id + "/turn", {
+          provider: catalog.provider,
+          selection: catalog.selection,
           prompt,
           stamp: active.stamp,
           message_id: crypto.randomUUID(),
-          shown: active.questions
-            .slice(index * 3, index * 3 + 3)
-            .map((q) => q.id),
+          mode,
+          consult: turn.consult,
+          auto_plan: autoPlan,
+          shown: kind === "organize" ? [] : shownIds(active, inputs),
         });
+        if (useComposer) setConsult(false);
       } catch (e) {
-        if (prompt) setText(prompt);
+        if (useComposer && prompt) setText(prompt);
         throw e;
       } finally {
         await Promise.all([load(active.id), sync()]);
+        if (codex) void checkAccount();
       }
+    });
+  }
+  function askQuestion(prompt: string) {
+    const prefill = consultPrefill(text, prompt);
+    if (!prefill) {
+      setProblem("输入框已有内容，已保留。请先处理原内容，再请求咨询。");
+      return;
+    }
+    setConsult(prefill.consult);
+    focus(prefill.text);
+  }
+  function decide(q: Question, action: Decision) {
+    if (!d || blocked) return;
+    task(async () => {
+      const next = await api<Detail>(
+        "/" + d.id + "/decision",
+        decisionPayload(d, q, action, inputs),
+      );
+      if (next.id !== d.id) throw Error("项目已变更，请刷新后核对。");
+      applyDetail(next);
+      if (action === "delegate") {
+        notify("已交给 AI 随方案推荐，尚未选定答案。");
+      } else if (action === "resume") {
+        notify("已恢复填写");
+        jump(q.id);
+        return;
+      } else notify("已标为待定，可随时恢复填写。");
     });
   }
   function answer(q: Question, value: string, confirmed = false) {
@@ -372,7 +581,60 @@ function App() {
       scroll();
     });
   }
+  function saveBatch(selected: Question[]) {
+    if (!d) return;
+    task(async () => {
+      const receipt = await api<AnswerReceipt>("/" + d.id + "/answers", {
+        stamp: d.stamp,
+        revision: d.revisionId,
+        answers: selection(selected, inputs, false).answers,
+      });
+      await load(d.id);
+      await sync();
+      notify(answerReceipt(receipt));
+      scroll();
+    });
+  }
+  function advance(data: Selection) {
+    if (blocked || !d?.revisionId || d.pending || d.resumable) return;
+    task(async () => {
+      setAdvancing(true);
+      revealPlan.current = true;
+      try {
+        await api<{ status: string }>("/" + d.id + "/advance", {
+          stamp: d.stamp,
+          revision: d.revisionId,
+          provider: catalog.provider,
+          selection: catalog.selection,
+          mode,
+          message_id: crypto.randomUUID(),
+          answers: data.answers,
+          delegates: data.delegates,
+          rebuild: plan?.status==="ready" && !scheme,
+        });
+      } finally {
+        // Answers may already be committed when the model fails. Reload
+        // before retrying and keep the independent chat draft untouched.
+        try {
+          await Promise.all([load(d.id), sync()]);
+        } finally {
+          setAdvancing(false);
+          scroll();
+          if (codex) void checkAccount();
+        }
+      }
+    });
+  }
+  function editPlan() {
+    if (!text.trim()) setConsult(false);
+    else if (consult) setProblem("已保留输入框中的咨询。修改需求前，请先处理原文并退出只咨询。");
+    box.current?.focus();
+  }
+  function pause() {
+    if (d) api("/" + d.id + "/pause", {}).catch(error);
+  }
   function reviewVersion() {
+    setMajor(false);
     if (!d) return;
     task(async () => {
       const data = await api<Preview>("/" + d.id + "/preview", {
@@ -386,7 +648,7 @@ function App() {
   function confirm() {
     if (!d || !preview) return;
     task(async () => {
-      await api("/" + d.id + "/confirm", preview.receipt);
+      await api("/" + d.id + "/confirm", { ...preview.receipt, major });
       await load(d.id);
       await sync();
       show(null);
@@ -404,6 +666,13 @@ function App() {
     });
   }
   async function attach(f: File) {
+    if (/\.pdf$/i.test(f.name)) {
+      if (f.size > 12 * 1024 * 1024)
+        return setProblem("PDF 文件超过 12 MB，请先截取需要的章节。");
+      setPdf(f);
+      manage("pdf");
+      return;
+    }
     if (f.size > 60000 || !/\.(txt|md|csv|json)$/i.test(f.name))
       return setProblem(
         "请选择 60 KB 以内的 TXT、Markdown、CSV 或 JSON 文本。",
@@ -421,12 +690,20 @@ function App() {
   }
   const composer = (
     <div className="composer">
+      <small className="readonly">
+        {consult
+          ? "本次只解答，不修改需求或生成方案 · 发送将使用所选模型"
+          : (scheme?"可直接提问，修改需求后会重新评估方案。":"条件明确后自动生成系统方案。") +
+            (codex ? "使用订阅额度。" : "API 按用量计费。")}
+      </small>
       <textarea
         disabled={busy || !!popup}
         placeholder={
-          welcome
-            ? "描述你想做的硬件、使用场景或关键参数…"
-            : "补充需求、回答问题或提出修改…"
+          consult
+            ? "知识咨询 · 这次只解答，不修改需求"
+            : welcome
+              ? "描述你想做的硬件、使用场景或关键参数…"
+              : "补充需求、回答问题或提出修改…"
         }
         ref={box}
         rows={2}
@@ -445,7 +722,7 @@ function App() {
           hidden
           type="file"
           ref={file}
-          accept=".txt,.md,.csv,.json"
+          accept=".txt,.md,.csv,.json,.pdf"
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) attach(f).catch(error);
@@ -454,21 +731,31 @@ function App() {
         />
         <button
           className="icon"
-          title="添加文本资料"
+          title="添加文本或 PDF 资料"
           disabled={blocked}
-          aria-label="添加文本资料"
+          aria-label="添加文本或 PDF 资料"
           onClick={() => file.current?.click()}
         >
           <Paperclip />
         </button>
+        <button
+          className="consult"
+          type="button"
+          aria-pressed={consult}
+          disabled={blocked}
+          title="只解答问题，不改变需求。发送一次后恢复正常"
+          onClick={() => setConsult(!consult)}
+        >
+          {consult ? "✓ 只咨询" : "只咨询"}
+        </button>
         <span className="divide" />
         <button
           className="model"
-          title="查看模型配置"
+          title={service + " · 切换模型服务与查看额度"}
           onClick={() => manage("settings")}
         >
           <Cpu />
-          {catalog.model || "模型配置"}
+          <span>{service}</span>
           <ChevronDown />
         </button>
         <span className="shortcut">Shift + Enter 换行</span>
@@ -477,7 +764,7 @@ function App() {
             className="send"
             title="当前步骤结束后暂停"
             disabled={job.pausing}
-            onClick={() => api("/" + d!.id + "/pause", {}).catch(error)}
+            onClick={pause}
           >
             <Pause />
           </button>
@@ -508,7 +795,7 @@ function App() {
     <div
       className={
         "app" +
-        (sidebar ? " sideOn" : "") +
+        (sidebar ? " sideOn" : "") + (panelOpen ? " wideSystem" : "") +
         (review && isReq && !welcome ? " workOn" : "")
       }
       onClick={() => setMenu("")}
@@ -636,7 +923,7 @@ function App() {
             <button
               className="icon"
               title="展开侧栏"
-              onClick={() => setSide(true)}
+              onClick={() => {setSide(true); if(panelOpen) setReview(false)}}
             >
               <PanelLeft />
             </button>
@@ -649,7 +936,7 @@ function App() {
           <b>{project?.name || "新项目"}</b>
           {d?.revision && (
             <button className="version" onClick={() => manage("versions")}>
-              V{d.revision}
+              {scheme?"需求 · ":""}{versionTitle(d)}
             </button>
           )}
           <div className="right">
@@ -672,7 +959,7 @@ function App() {
               <button
                 className="icon"
                 title="项目工作台"
-                onClick={() => setReview(!review)}
+                onClick={() => {if (!review && stage>1) setSide(false); setReview(!review)}}
               >
                 <PanelRight />
               </button>
@@ -686,6 +973,7 @@ function App() {
             </button>
           </div>
         </header>
+        {!welcome && isReq && d && <Stages d={d} stage={stage} go={openStage} />}
         {!popup && alert}
 
         {welcome ? (
@@ -700,6 +988,14 @@ function App() {
                   <div className="exampleLabel">
                     <Lightbulb />
                     试试这些项目
+                    <button
+                      className="link"
+                      style={{ marginLeft: "auto" }}
+                      onClick={() => manage("starters")}
+                      disabled={blocked}
+                    >
+                      项目引导库 <ChevronRight />
+                    </button>
                   </div>
                   <div className="examples">
                     {examples.map((ex, i) => (
@@ -732,14 +1028,21 @@ function App() {
                       <div className="body">{pending}</div>
                     </div>
                   )}
-                  {(pending || job) && (
-                    <div className="thinking">
+                  {(pending || job || advancing) && (
+                    <div className="thinking" role="status">
                       <LoaderCircle className="spin" />
                       {job?.pausing
                         ? "将在当前步骤结束后暂停"
-                        : job?.steps.at(-1) || "正在保存输入"}
+                        : job?.steps.at(-1) || (advancing ? "正在处理选择" : "正在保存输入")}
                       {job && job.steps.length > 1 && (
-                        <small>第 {job.steps.length - 1} 步</small>
+                        <details className="runningLog"><summary>查看进度 · {job.steps.length}</summary>
+                          <ol>{job.steps.map((s,i)=><li key={i}>{s}{i===job.steps.length-1?" · 进行中":""}</li>)}</ol>
+                        </details>
+                      )}
+                      {job && (
+                        <button className="link" disabled={job.pausing} onClick={pause}>
+                          {job.pausing ? "暂停中" : "暂停"}
+                        </button>
                       )}
                     </div>
                   )}
@@ -747,46 +1050,80 @@ function App() {
                     <div className="restore">
                       <AlertTriangle />
                       <div>
-                        <b>{d.issue?.message || "上次运行还有未处理的内容"}</b>
+                        <b>
+                          {switched
+                            ? "上次运行已暂停，原消息已保存"
+                            : d.issue?.message || "上次运行还有未处理的内容"}
+                        </b>
                         <p>
-                          {d.issue?.hint ||
-                            "可从保存的进度继续，无需重发原话。"}{" "}
-                          恢复可能产生模型费用。
+                          {!switched && (d.issue?.hint || "无需重发原话。")}{" "}
+                          {codex
+                            ? "继续运行将使用 Codex 订阅额度。"
+                            : "继续运行将使用按量计费的 API。"}
                         </p>
                       </div>
                       <button
                         className="outline"
                         disabled={blocked}
-                        onClick={() => send(true)}
+                        onClick={() => send("resume")}
                       >
                         <RotateCw />
                         继续运行
                       </button>
                     </div>
                   )}
-                  {!job && !pending && !d.pending && d.questions.length > 0 && (
+                  {!job && !pending && !advancing && <SavedAnswers d={d} />}
+                  {!job && !pending && !advancing && !d.pending && !d.resumable && !!d.revision && isReq && plan?.status !== "running" && (
+                    <div className={scheme && !staged?"supplement":""}>
+                    {scheme && <section className="planSummary" id="preliminary">
+                      <header><Waypoints/><b>系统方案 · V{scheme.version}</b><em>{scheme.handoff?"已确认":"待确认"}</em></header>
+                      <p>{scheme.architecture.summary}</p>
+                      <div>{scheme.architecture.modules.map(m=><span key={m.id}>{m.name}</span>)}</div>
+                      <button className="link" onClick={()=>openStage(scheme.handoff?3:2)}>{scheme.handoff?"查看选型任务":"查看系统方案"}<ArrowUpRight/></button>
+                    </section>}
                     <Batch
                       key={d.revisionId}
                       d={d}
-                      index={index}
-                      jump={jump}
+                      visible={visible}
+                      mode={mode}
+                      inputs={inputs}
+                      service={service}
+                      cost={codex ? "消耗订阅额度" : "产生 API 按量费用"}
+                      update={(v) =>
+                        setSelections((prev) => ({
+                          ...prev,
+                          [d.revisionId]: v,
+                        }))
+                      }
+                      save={saveBatch}
+                      advance={advance}
+                      decide={decide}
+                      ask={askQuestion}
                       answer={answer}
-                      disabled={blocked}
+                      disabled={blocked || d.resumable}
+                    />
+                    </div>
+                  )}
+                  {!job && !pending && !advancing && isReq && !scheme && (
+                    <Preliminary
+                      d={d}
+                      busy={blocked || !!d.pending || d.resumable}
+                      service={service}
+                      retry={() => advance({ answers: [], delegates: [] })}
+                      edit={editPlan}
+                      pause={pause}
                     />
                   )}
                   {!pending &&
                     d.revision &&
+                    !d.planning &&
                     !d.questions.length &&
+                    !d.laterQuestions?.length &&
+                    !answerProgress(d.answerStates).remaining &&
                     !d.pending &&
                     !d.resumable && (
                       <div className="info">
-                        {d.designReady
-                          ? "需求记录已确认，可进入设计。"
-                          : d.confirmed
-                            ? "已确认需求记录，设计准入仍有待满足的条件。"
-                            : d.eligible
-                              ? "当前没有待答问题，可预览并确认需求记录。"
-                              : "请在工作台核对当前阻塞项。"}
+                        {current?.record} · {current?.design}
                       </div>
                     )}
                 </div>
@@ -803,27 +1140,80 @@ function App() {
         )}
         <footer className="bottom">
           <span>
-            <i className={catalog.configured ? "on" : ""} />
-            {catalog.configured ? "模型已配置" : "模型未配置"}
+            <i className={ready && !overLimit ? "on" : ""} />
+            {codex
+              ? overLimit
+                ? "Codex 额度已用尽"
+                : accountText(account)
+              : ready
+                ? "API 已配置"
+                : "API 未配置"}
           </span>
           <span>
             <Activity />
-            本轮 {(d?.lastTokens || 0).toLocaleString()} Token
+            上次操作 {(d?.lastTokens || 0).toLocaleString()} Token
           </span>
-          <span>累计 {(d?.tokens || 0).toLocaleString()} Token</span>
+          <button
+            className="usageLink"
+            onClick={() => manage("usage")}
+            disabled={!d || busy}
+          >
+            累计 {(d?.tokens || 0).toLocaleString()} Token{" "}
+            {d && <ChevronDown />}
+          </button>
           <span>本地工作空间</span>
         </footer>
       </main>
-      {d && review && isReq && !welcome && (
+      {d && scheme && (
+        <Suspense fallback={panelOpen ? <aside className="systemPanel" role="status">正在打开系统方案…</aside> : null}>
+          <SystemPanel
+            designProps={{provider:catalog.provider,selection:catalog.selection,refresh:async()=>{
+              const data=await api<Detail>("/"+d.id);
+              setDetail(last=>last?.id===data.id?data:last);void sync();
+            }}}
+            hidden={!panelOpen}
+            key={d.id + "-" + scheme.version}
+            d={d}
+            plan={scheme}
+            close={() => setReview(false)}
+            stage={stage}
+            go={openStage}
+            submit={changeArchitecture}
+            ask={(s)=>{askQuestion(s); if(width<=1130 && !text.trim())setReview(false)}}
+            batchUpdate={(prev,stamp,selections)=>{setDetail(last=>last?.id===d.id&&last.stamp===prev?{...last,stamp,selections}:last);void sync()}}
+            boardSaved={(stamp,boardConfig)=>{setDetail(last=>last?.id===d.id&&last.stamp===d.stamp?{...last,stamp,boardConfig}:last);void sync()}}
+            saved={(stamp,parts,selections)=>{setDetail(last=>last?.id===d.id&&last.stamp===d.stamp?{...last,stamp,parts,selections}:last);void sync()}}
+            disabled={blocked || !!d.pending || d.resumable || staged}
+            alert={problem}
+          />
+        </Suspense>
+      )}
+      {d && review && !panelOpen && isReq && !welcome && (
         <ReviewPanel
           key={d.id}
-          d={d}
+          d={{ ...d, questions: visible }}
           close={() => setReview(false)}
           busy={blocked}
+          mode={mode}
           go={jump}
-          open={manage}
-          preview={reviewVersion}
+          open={(action, kind) => {
+            setEstimateKind(kind);
+            manage(action);
+          }}
+          preview={() => {
+            if (staged) {
+              setProblem(
+                "有尚未保存的选择。请先保存草稿，或清除选择后再预览。",
+              );
+              scroll();
+            } else reviewVersion();
+          }}
           edit={(s) => {
+            if (text.trim() && text !== s) {
+              setProblem("输入框已有内容，已保留。请先处理原内容。");
+              return;
+            }
+            setConsult(s.startsWith("请帮我分析以下冲突"));
             if (innerWidth <= 1130) setReview(false);
             focus(s);
           }}
@@ -832,10 +1222,18 @@ function App() {
       {popup && (
         <Modal
           title={titles[popup]}
-          wide={popup === "preview" || (!!report && popup === "report")}
+          wide={
+            popup === "starters" ||
+            popup === "engineering" ||
+            popup === "pdf" ||
+            popup === "versions" ||
+            popup === "preview" ||
+            (!!report && popup === "report")
+          }
           close={() => {
             if (!busy) {
               show(null);
+              setPdf(null);
               setProblem("");
             }
           }}
@@ -895,16 +1293,48 @@ function App() {
           )}
           {popup === "settings" && (
             <>
-              <div className="row">
-                当前模型 <b>{catalog.model}</b>
-              </div>
-              <div className="row">
-                API 密钥 <b>{catalog.configured ? "已配置" : "未配置"}</b>
-              </div>
+              <label className="row">
+                需求引导
+                <select
+                  value={mode}
+                  disabled={blocked}
+                  onChange={(e) => {
+                    const next = e.target.value as Mode;
+                    task(async () => {
+                      await request("/guidance/" + next, {});
+                      setMode(next);
+                    });
+                  }}
+                >
+                  {Object.entries(modes).map(([v, text]) => (
+                    <option key={v} value={v}>
+                      {text}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <p>
-                模型和密钥由本机项目的 .env
-                文件管理。修改后请重启服务。发送需求或恢复任务可能产生费用。
+                {
+                  {
+                    beginner:
+                      "先问用途和外部条件，提供通俗解释，技术细节往后放。",
+                    standard: "优先必答项，按需展开建议和原因。",
+                    expert: "展示原始问题、参数名、单位与依据。",
+                  }[mode]
+                }
+                切换不会更改已有需求。
               </p>
+              <Services
+                catalog={catalog}
+                account={account}
+                checking={checking}
+                signingIn={signingIn}
+                applyModel={applyModel}
+                blocked={blocked || signingIn}
+                choose={choose}
+                refresh={() => checkAccount()}
+                login={() => checkAccount(true)}
+              />
               <div className="row">
                 对话字号
                 <select value={font} onChange={(e) => setFont(e.target.value)}>
@@ -933,12 +1363,14 @@ function App() {
               </p>
               <h4>补充与修改</h4>
               <p>
-                每次展示最多 3
-                个问题。点击选项会直接提交该回答，推荐值需要你主动选择。也可以直接在对话里补充多个参数。
+                问题集中展示。可自己填写、暂时待定或交给 AI 随方案推荐。「仅保存草稿」在本地保存原话和可直接写入的字段。
+                「全部按推荐继续」保留手填内容，采用标有推荐的选择，并按按钮旁的说明授权未选项。明确选择优先在本地整理，其他回答按需调用当前模型。条件足够时生成系统方案。
               </p>
               <h4>核对记录</h4>
               <p>
-                点击右上角工作台图标，查看需求、风险和验收标准。确认需求记录不会跳过设计准入检查。
+                点击右上角工作台图标，查看需求、风险和验收标准。系统方案可按模块修改，确认后可按模块查立创商城、比参数、看规格书和保存候选。查货仅发送查询词或商品编号，不会下单。
+                「只咨询」可比较方案，不会修改需求。确认需求仅针对本版，
+                正式设计仍需通过准入检查。设计就绪不表示已完成硬件设计或实物测试。
               </p>
               <h4>本地保存</h4>
               <p>
@@ -948,17 +1380,26 @@ function App() {
               </p>
             </>
           )}
-          {popup === "versions" &&
-            d?.versions.map((v) => (
-              <div className="history" key={v.id}>
-                <b>
-                  第 {v.number} 版 · {v.changes} 条变更
-                </b>
-                <span>{new Date(v.time).toLocaleString()}</span>
-                <p>{v.goal}</p>
-                <small>{v.id}</small>
-              </div>
-            ))}
+          {popup === "versions" && d && (
+            <Versions
+              d={d}
+              busy={blocked}
+              run={(action, payload) =>
+                task(async () => {
+                  await api("/" + d.id + "/" + action, {
+                    stamp: d.stamp,
+                    ...payload,
+                  });
+                  await load(d.id);
+                  await sync();
+                  if (action === "restore") {
+                    show(null);
+                    notify("已恢复为新草稿，请重新核对");
+                  } else notify("已保存标记");
+                })
+              }
+            />
+          )}
           {popup === "adopt" && assume?.assumption && (
             <>
               <h4>{assume.assumption.statement}</h4>
@@ -975,11 +1416,33 @@ function App() {
           )}
           {popup === "preview" && preview && (
             <>
+              {current && (
+                <p className="previewState">
+                  {current.record} · {current.discussion} · {current.design}
+                </p>
+              )}
               <iframe title="需求预览" sandbox="" srcDoc={preview.html} />
+              {!!answerProgress(d?.answerStates).remaining && (
+                <p className="warning">
+                  补充回答中还有待整理或待核实的内容。请以预览中的需求明细为准。
+                </p>
+              )}
+              {!!preview.limitations.length && <p>{preview.limitations.join(" ")}</p>}
               <p>
-                {preview.limitations.join(" ") ||
-                  "确认仅适用于上方展示的当前版本。"}
+                {d?.confirmed
+                  ? "本版需求已确认。验收标准仍需按实际设计验证。"
+                  : "确认仅适用于本版需求记录。正式设计仍需通过准入检查。"}
               </p>
+              {!d?.confirmed && preview.eligible && d?.versions.some((v) => v.release) && (
+                <label className="row">
+                  作为重大变更，升级主版本
+                  <input
+                    type="checkbox"
+                    checked={major}
+                    onChange={(e) => setMajor(e.target.checked)}
+                  />
+                </label>
+              )}
               <div className="modalActions">
                 <button className="outline" onClick={() => show(null)}>
                   返回
@@ -997,11 +1460,107 @@ function App() {
               </div>
             </>
           )}
+          {popup === "starters" && (
+            <Starters
+              insert={(value) => {
+                const next = [text, value].filter(Boolean).join("\n\n");
+                if (next.length > 60000)
+                  return setProblem("输入内容过长，请先精简。");
+                show(null);
+                focus(next);
+              }}
+            />
+          )}
+          {popup === "usage" && d && (
+            <>
+              <div className="estIntro">
+                <Activity />
+                <div>
+                  <b>
+                    {d.tokens.toLocaleString()} Token · {d.usage.count}{" "}
+                    次模型返回
+                  </b>
+                  <small>
+                    输入 {d.usage.input.toLocaleString()}　输出{" "}
+                    {d.usage.output.toLocaleString()}
+                  </small>
+                </div>
+              </div>
+              <p>
+                按模型返回的用量统计，不能直接换算成订阅剩余额度或费用。一次对话可能请求多次。填写问题、工程试算、预览和导出都在本机完成。
+              </p>
+              {!!d.usage.operations?.length && <><h4>按操作统计</h4>
+                {d.usage.operations.map((op,i)=><div key={i} className="usageRow">
+                  <div><b>{op.title}</b> · {(op.input+op.output).toLocaleString()} Token</div>
+                  <small>{new Date(op.time).toLocaleString("zh-CN")}　{op.count} 次返回{op.unknown>0?" · 部分用量未知":""}</small>
+                </div>)}</>}
+              <h4>最近的模型返回</h4>
+              {!d.usage.count && <p>这个项目还没有模型返回记录。</p>}
+              {d.usage.recent.map((row, i) => (
+                <div className="usageRow" key={i}>
+                  <div>
+                    <b>{row.kind==="初步方案"?"系统方案":row.kind}</b>{" "}
+                    <small>{new Date(row.time).toLocaleString("zh-CN")}</small>
+                  </div>
+                  <small>
+                    {row.model && <>{row.model}{"　"}</>}
+                    {row.known
+                      ? "输入 " +
+                        row.input.toLocaleString() +
+                        "　输出 " +
+                        row.output.toLocaleString()
+                      : "未返回用量"}
+                  </small>
+                </div>
+              ))}
+            </>
+          )}
+          {popup === "engineering" && d?.engineering && (
+            <Engineering
+              initial={estimateKind}
+              d={d}
+              library={d.engineering}
+              busy={busy}
+              save={(payload) =>
+                task(async () => {
+                  await api("/" + d.id + "/estimate?save=true", payload);
+                  await load(d.id);
+                  notify("已更新本版报告的试算记录");
+                })
+              }
+              ask={(value) => {
+                const next = [text, value].filter(Boolean).join("\n\n");
+                if (next.length > 60000)
+                  return setProblem("输入框内容过长，请先精简。");
+                show(null);
+                setConsult(true);
+                if (innerWidth <= 1130) setReview(false);
+                focus(next);
+              }}
+            />
+          )}
+          {popup === "pdf" && pdf && (
+            <PdfPages
+              file={pdf}
+              insert={(value) => {
+                const next = [text, value].filter(Boolean).join("\n\n");
+                if (next.length > 60000)
+                  return setProblem("内容过长，请减少所选页或精简输入。");
+                setConsult(true);
+                show(null);
+                setPdf(null);
+                focus(next);
+                notify("已放入输入框，请检查后再发送");
+              }}
+            />
+          )}
           {popup === "report" && (
             <>
               {report ? (
                 <>
-                  {report.name.endsWith("html") ? (
+                  {report.name.endsWith("pdf") ? (
+                    <p>PDF 已生成，可从下方路径打开。</p>
+                  ) : report.name.endsWith("html") ? (
                     <iframe
                       title="需求报告"
                       sandbox=""
@@ -1014,12 +1573,20 @@ function App() {
                 </>
               ) : (
                 <p>
-                  导出当前第 {d?.revision}{" "}
-                  版，包含需求、待答问题、风险和验收标准。文件将保存到本机
+                  导出当前{d && versionTitle(d)}
+                  ，包含需求、待答问题、风险和验收标准。文件将保存到本机
                   reports/private 目录。
                 </p>
               )}
-              <div className="modalActions">
+              <div className="modalActions fileActions">
+                <button
+                  className="outline"
+                  disabled={busy}
+                  onClick={() => exportFile("pdf")}
+                >
+                  <Download />
+                  导出 PDF
+                </button>
                 <button
                   className="outline"
                   disabled={busy}

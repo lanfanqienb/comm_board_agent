@@ -32,6 +32,7 @@ class ProjectState(BaseModel):
     response_id: str | None = None
     last_response_status: str | None = None
     model: str | None = None
+    last_provider: Literal["codex", "api"] | None = None
     steps: int = 0
     input_tokens: int = 0
     output_tokens: int = 0

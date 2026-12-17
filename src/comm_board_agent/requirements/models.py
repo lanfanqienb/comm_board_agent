@@ -95,6 +95,8 @@ class RequirementItemProposal(BaseModel):
     package_id: str | None = None
     requirement_key: str | None = None
     impact_scope: list[str] = Field(default_factory=list)
+    # An advisory link to a single prior optional question, never a trusted answer.
+    addresses_question: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def exact_measurement(self) -> "RequirementItemProposal":
@@ -150,6 +152,31 @@ class CandidateQuestionProposal(BaseModel):
     impact: list[str] = Field(default_factory=list)
 
 
+class DecisionHint(BaseModel):
+    """Presentation only. A fact has no default a user could accidentally adopt."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    topic: str = Field(min_length=1, max_length=80)
+    rank: int = Field(ge=1, le=99)
+    role: Literal["choice", "fact", "engineering"]
+    recommendation: str | None = Field(default=None, min_length=1, max_length=180)
+    alternatives: list[str] = Field(default_factory=list, max_length=5)
+
+    @model_validator(mode="after")
+    def check_labels(self):
+        labels = [self.topic, *self.alternatives]
+        if self.recommendation:
+            labels.append(self.recommendation)
+        if any(not v.strip() or len(v) > 180 or "\n" in v or "\r" in v for v in labels):
+            raise ValueError("Use short, nonblank decision labels")
+        if self.role != "choice" and self.recommendation:
+            raise ValueError("Only a choice can carry a recommended answer")
+        return self
+
+
+class InterviewSuggestion(CandidateQuestionProposal):
+    decision: DecisionHint | None = None
+
+
 class CandidateQuestionSnapshot(CandidateQuestionProposal):
     """Program-owned persisted free-form question subset, with all C.3 fields."""
 
@@ -166,6 +193,10 @@ class CandidateQuestionSnapshot(CandidateQuestionProposal):
     other_answer_allowed: Literal[True]
     allow_recommendation_adoption: Literal[False]
     recommendation_assumption_id: None
+
+
+class GuidedQuestionSnapshot(CandidateQuestionSnapshot):
+    decision: DecisionHint
 
 
 class AssumptionQuestionSnapshot(CandidateQuestionProposal):
@@ -394,7 +425,7 @@ class RequirementAnalysisProposal(BaseModel):
     goal: GoalProposal | None = None
     domain_suggestions: list[DomainSuggestion] = Field(default_factory=list)
     item_patches: list[RequirementItemPatch] = Field(default_factory=list)
-    question_suggestions: list[CandidateQuestionProposal] = Field(default_factory=list)
+    question_suggestions: list[InterviewSuggestion] = Field(default_factory=list)
     criterion_patches: list[CriterionPatch] = Field(default_factory=list)
     assumption_suggestions: list[AssumptionPatch] = Field(default_factory=list)
     noncritical_unknown_patches: list[UnknownPatch] = Field(

@@ -1,0 +1,238 @@
+.sourcing {
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid #cfdfdf;
+  border-radius: 15px;
+  padding: 17px 19px;
+  font-size: 14px;
+  line-height: 1.65;
+  text-align: left;
+}
+.sourcing
+  :is(.sourceHead, .sourceHead b, summary, .screenCost, .screenProgress, a) {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.sourcing .sourceHead,
+.sourcing .screenCost {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.sourcing .sourceHead b {
+  font-size: 16px;
+}
+.sourcing .sourceHead b svg {
+  color: #008274;
+  width: 19px;
+  height: 19px;
+}
+.sourcing .primary {
+  gap: 7px;
+  min-height: 36px;
+  padding: 8px 15px;
+}
+.sourcing summary {
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+  font-size: 13px;
+  color: #345962;
+  min-height: 32px;
+}
+.sourcing summary::-webkit-details-marker {
+  display: none;
+}
+.sourcing summary svg:last-child {
+  margin-left: auto;
+  transition: transform 0.15s;
+}
+.sourcing details[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.sourcing :is(.limits, .screenNotes) {
+  border-top: 1px solid #e4ebeb;
+  margin-top: 12px;
+  padding-top: 7px;
+}
+.sourcing .limits > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(134px, 100%), 1fr));
+  gap: 10px;
+  margin: 9px 0;
+}
+.partsDesk .limits input[type="number"] {
+  width: 100%;
+  margin-top: 5px;
+  background: #fbfcfc;
+  font-size: 14px;
+}
+.sourcing .limits label {
+  color: #516a70;
+  font-size: 12px;
+}
+.sourcing .screenResult,
+.sourcing .screenSummary,
+.sourcing .screenProgress {
+  margin-top: 10px;
+}
+.screenProgress,
+.screenSummary {
+  background: #f4f7f8;
+  border-radius: 10px;
+  color: #38555b;
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.screenProgress,
+.screenSummary.suggested {
+  color: #00695c;
+  background: #eaf7f3;
+}
+.screenSummary > * {
+  display: block;
+}
+.screenSummary b {
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+.screenGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  align-items: start;
+  margin-top: 14px;
+}
+.screenGrid article {
+  padding: 14px;
+  border: 1px solid #dae4e6;
+  border-radius: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+.screenGrid .firstPick {
+  border: 1px solid #028477;
+  box-shadow: inset 0 0 0 1px #028477;
+}
+.screenGrid .partToolbar:first-child b {
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+.screenGrid .partToolbar:first-child span {
+  font-size: 12px;
+  font-weight: 600;
+}
+.screenGrid .screenCost {
+  font-variant-numeric: tabular-nums;
+  background: #f5f8f8;
+  border-radius: 6px;
+  padding: 6px 9px;
+  margin-top: 10px;
+  color: #2b474e;
+}
+.sourcing :is([data-screen="shortlist"], [data-screen="verified"]) {
+  color: #007162;
+}
+.sourcing
+  :is([data-screen="listed"], [data-screen="unknown"], [data-screen="review"]) {
+  color: #8a5707;
+}
+.sourcing
+  :is(
+    [data-screen="rejected"],
+    [data-screen="fail"],
+    [data-screen="conflict"],
+    [role="alert"]
+  ) {
+  color: #ae371f;
+}
+.sourcing p {
+  margin: 8px 0 0;
+  line-height: 1.65;
+}
+.readProof {
+  border-block: 1px solid #e3ebed;
+  margin: 12px 0 9px;
+  padding: 5px 0;
+}
+.proofLine {
+  display: grid;
+  gap: 3px;
+  border-top: 1px dashed #d8e3e4;
+  padding: 9px 0;
+  color: #435d63;
+}
+.proofLine small[lang] {
+  background: #f5f8f8;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font:
+    12px/1.6 Consolas,
+    monospace;
+  white-space: pre-line;
+}
+.sourcing a {
+  color: var(--accent);
+  gap: 4px;
+  text-decoration: none;
+}
+.sourcing a:hover {
+  text-decoration: underline;
+}
+.sourcing a svg {
+  height: 13px;
+  width: 13px;
+}
+.screenNotes {
+  color: #405d64;
+  font-size: 13px;
+}
+.screenNotes ul {
+  padding-left: 20px;
+  margin: 4px 0;
+}
+.screenNotes small {
+  display: block;
+}
+.screenResult > small {
+  display: block;
+  margin-top: 9px;
+}
+@container (max-width:540px) {
+  .sourcing {
+    padding: 12px;
+  }
+  .sourcing .sourceHead .primary {
+    width: 100%;
+    justify-content: center;
+  }
+  .screenGrid article {
+    padding: 11px;
+  }
+  .sourcing .limits > div {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.screenSpecs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 9px;
+}
+.screenSpecs:empty {
+  display: none;
+}
+.screenSpecs span {
+  font-size: 12px;
+  color: #31505b;
+  background: #f1f6fa;
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.screenNext {
+  padding-top: 5px;
+  margin-top: 6px;
+  border-top: 1px solid #1c716926;
+  color: #465f66;
+}

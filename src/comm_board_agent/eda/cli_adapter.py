@@ -29,6 +29,7 @@ class EdaCliAdapter:
             process = subprocess.run(
                 [str(executable), *arguments],
                 capture_output=True,
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                 text=True,
                 encoding="utf-8",
                 errors="replace",

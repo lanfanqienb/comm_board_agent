@@ -1,0 +1,231 @@
+.drView .drHero {
+  background: linear-gradient(112deg, #e9f7f4, #f7fcfb 75%);
+  border-color: #c1e3dd;
+  gap: 18px;
+}
+.drView h3 {
+  font-size: 19px;
+  margin: 0;
+}
+.drView small,
+.drView i {
+  color: #526d75;
+  font-size: 13px;
+  font-weight: 400;
+}
+.drView p {
+  margin: 3px 0;
+  line-height: 1.65;
+}
+.drStats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.drStats > div {
+  display: grid;
+  border-left: 2px solid #9acfc7;
+  padding-left: 12px;
+}
+.drStats strong {
+  font: 600 21px/1.4 system-ui;
+  color: #006d62;
+  font-variant-numeric: tabular-nums;
+}
+.drStats > div:last-child strong {
+  color: #985415;
+}
+.drTabs,
+.drTerms,
+.drCases {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.drTabs {
+  padding: 4px;
+  background: #eef3f4;
+  border-radius: 12px;
+}
+.drTabs button,
+.drCases button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: #50676e;
+  flex: 1;
+  min-width: max-content;
+  font-size: 14px;
+}
+.drTabs button[aria-pressed="true"],
+.drCases button[aria-pressed="true"] {
+  background: white;
+  color: #007367;
+  box-shadow: 0 1px 4px #22444822;
+  font-weight: 600;
+}
+.drTabs button:hover,
+.drCases button:hover {
+  color: var(--accent);
+}
+.drCases button {
+  display: grid;
+  padding: 10px 8px;
+  border: 1px solid var(--line);
+  background: #f9fbfc;
+}
+.drCases button[aria-pressed="true"] {
+  border-color: #169688;
+  background: #f0f9f6;
+}
+.drView .drTerms span,
+.drBadge {
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 2px 8px;
+  line-height: 1.7;
+  background: #eff4f6;
+  color: #31535f;
+}
+.drBadge {
+  background: #fff4dd;
+  color: #875114;
+  white-space: nowrap;
+}
+.drBadge[data-state="pass"] {
+  color: #067258;
+  background: #e1f5ed;
+}
+.drBadge[data-state="fail"] {
+  color: #a93628;
+  background: #ffebe7;
+}
+.drNotice,
+.drWarn,
+.drSave,
+.drSource {
+  font-size: 13px;
+  border-radius: 9px;
+  background: #f0f8f7;
+  padding: 11px 14px;
+  color: #235955;
+}
+.drWarn {
+  color: #8a4e16;
+  background: #fff5e6;
+}
+.drSource {
+  display: block;
+  color: #37515e;
+  background: #f6f8fa;
+  white-space: pre-wrap;
+}
+.drSave {
+  position: sticky;
+  top: 6px;
+  z-index: 4;
+  box-shadow: 0 4px 12px #19594b19;
+  border: 1px solid #9fd4cb;
+}
+.drHit {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid #e9eef1;
+  font-size: 13px;
+}
+.drHit small {
+  display: block;
+}
+.drHit button {
+  flex-shrink: 0;
+}
+.drPart {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.drPart summary span {
+  margin-left: auto;
+}
+.drPart[open] > * + * {
+  margin-top: 9px;
+}
+.drView input,
+.drView select {
+  max-width: 100%;
+  min-width: 0;
+}
+.drView .drWide {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid #c8dbdf;
+  padding: 9px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.drView textarea {
+  min-height: 85px;
+}
+.drPins {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  column-gap: 18px;
+  max-height: 400px;
+  overflow: auto;
+  padding-right: 5px;
+}
+.drPins label {
+  display: grid;
+  grid-template-columns: 51px minmax(0, 1fr) 44%;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.drPins input {
+  width: 100%;
+}
+.drPins code {
+  color: #467580;
+}
+.drView .boardFold summary {
+  flex-wrap: wrap;
+}
+.drView .boardFold summary b {
+  color: var(--ink);
+}
+.drView .link {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+@container (max-width:520px) {
+  .drStats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .drTabs button {
+    padding: 6px;
+    font-size: 13px;
+  }
+  .drTabs button svg {
+    display: none;
+  }
+  .drView .boardCard {
+    padding: 12px;
+  }
+  .drView .drHit {
+    flex-wrap: wrap;
+  }
+  .drView .drSave {
+    top: 0;
+  }
+  .drPart summary {
+    flex-wrap: wrap;
+  }
+}

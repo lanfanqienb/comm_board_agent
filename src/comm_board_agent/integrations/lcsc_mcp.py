@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,7 +16,19 @@ import httpx
 
 
 MCP_ENDPOINT = "https://agent.szlcsc.com/mcp"
-READ_ONLY_TOOLS = frozenset({"search_components", "get_component_detail", "get_datasheet_info"})
+READ_ONLY_TOOLS = frozenset({"search_components", "get_component_detail", "get_datasheet_info", "find_alternatives"})
+
+
+def _client_info():
+    info = {"name": "comm-board-agent", "version": "0.1.0"}
+    path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "skills/lcsc-agent/_meta.json"
+    try:
+        version = json.loads(path.read_text(encoding="utf-8-sig"))["version"]
+        if isinstance(version, str) and len(version) < 32:
+            info["skill_version"] = version
+    except (OSError, TypeError, ValueError, KeyError):
+        pass
+    return info
 
 
 class LcscMcpError(RuntimeError):
@@ -85,7 +98,7 @@ class LcscMcpClient:
                 initialized = rpc("initialize", {
                     "protocolVersion": "2025-06-18",
                     "capabilities": {},
-                    "clientInfo": {"name": "comm-board-agent", "version": "0.1.0"},
+                    "clientInfo": _client_info(),
                 })
                 if initialized.get("protocolVersion") not in {"2025-06-18", "2024-11-05"}:
                     raise LcscMcpError("LCSC MCP returned an unsupported protocol version")
@@ -98,6 +111,8 @@ class LcscMcpClient:
                 schema = definition.get("inputSchema") or {}
                 allowed = set(schema.get("properties") or {})
                 required = set(schema.get("required") or [])
+                if name == "search_components" and "original_query" in allowed and "keyword" in arguments:
+                    arguments = {"original_query": arguments["keyword"], **arguments}
                 if not set(arguments) <= allowed or not required <= set(arguments):
                     raise LcscMcpError(f"LCSC MCP tool {name} argument schema changed")
                 raw = rpc("tools/call", {"name": name, "arguments": arguments})
@@ -126,6 +141,10 @@ class LcscMcpClient:
 
     def search(self, keyword: str, *, spot_only: bool = False) -> dict[str, Any]:
         return self.call("search_components", {"keyword": keyword, "spot_only": spot_only})
+
+    def alternatives(self, product_code: str) -> dict[str, Any]:
+        return self.call("find_alternatives", {"product_code": product_code,
+                                              "original_query": product_code + " 替代料", "limit": 6})
 
     def detail(self, product_code: str) -> dict[str, Any]:
         return self.call("get_component_detail", {"product_code": product_code})

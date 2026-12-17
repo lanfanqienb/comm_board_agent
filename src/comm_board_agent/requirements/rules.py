@@ -54,6 +54,7 @@ UNIT_NORMALIZERS = MappingProxyType({"mV": ("V", -3), "V": ("V", 0), "A": ("mA",
 MAX_DECIMAL_CHARACTERS = 10_000
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
 _NONFINITE = re.compile(r"[+-]?(?:s?nan[0-9]*|inf(?:inity)?)\Z", re.I)
+_IDENTIFIER = re.compile(r"(?:0[0-9]+|[0-9]+[Ee][0-9]+)")
 
 
 def reject_invalid_unicode(value: Any) -> Any:
@@ -120,7 +121,9 @@ def normalize_measurement(value: Any, unit: str | None) -> tuple[Any, str | None
 
     Integer counts and booleans remain typed with no unit. A known measurement
     unit requires explicit numeric operands; unknown units retain their spelling.
-    Decimal strings are canonicalized even when no conversion is registered.
+    Unitless integer strings with leading zeroes and exponent-like identifiers
+    (0603, 8E1, 1E12) retain their spelling. An explicit unit denotes a
+    measurement and still permits scientific notation.
     Array order is meaningful; domain-specific set semantics do not exist here.
     """
     reject_invalid_unicode(value)
@@ -149,7 +152,9 @@ def normalize_measurement(value: Any, unit: str | None) -> tuple[Any, str | None
         elif isinstance(item, str):
             if _NONFINITE.fullmatch(item.strip()):
                 raise ValueError("Measurements must be finite")
-            if _NUMBER.fullmatch(item):
+            if unit is None and _IDENTIFIER.fullmatch(item):
+                result.append(item)
+            elif _NUMBER.fullmatch(item):
                 result.append(_decimal_text(item, normalizer[1] if normalizer else 0))
                 converted = converted or bool(normalizer)
             else:

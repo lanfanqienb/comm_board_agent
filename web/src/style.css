@@ -478,11 +478,17 @@ h1 {
   gap: 7px;
 }
 .model {
+  min-width: 0;
   font-size: 13px;
   color: #4f6068;
   gap: 6px;
   height: 31px;
   padding: 0 6px;
+}
+.model span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .model svg:last-child {
   width: 13px;
@@ -1022,6 +1028,104 @@ dialog::backdrop,
 }
 .sheet h4 {
   margin-top: 12px;
+}
+.services {
+  border-bottom: 1px solid var(--line);
+}
+.serviceHead, .serviceSwitch {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.serviceSwitch {
+  padding: 4px;
+  margin: 12px 0;
+  background: #f0f4f5;
+  border-radius: 11px;
+}
+.serviceSwitch button {
+  flex: 1;
+  min-height: 38px;
+  padding: 6px;
+  font-size: 13px;
+}
+.serviceSwitch [aria-pressed="true"] {
+  background: white;
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #1535321c;
+}
+.accountName {
+  margin: 14px 0;
+  color: var(--accent);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.modelPicker {
+  padding: 13px;
+  margin-bottom: 18px;
+  background: #f6f9f9;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.modelPicker label {
+  display: block;
+}
+.modelPicker select {
+  width: 100%;
+  margin: 7px 0 13px;
+  padding: 8px;
+  border-radius: 7px;
+  border: 1px solid #cedadd;
+  background: white;
+}
+.effortCode {
+  color: #62767c;
+  font-size: 12px;
+}
+.efforts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 7px 0 13px;
+}
+.efforts button {
+  flex: 1 0 38px;
+  border-radius: 7px;
+  min-height: 31px;
+  border: 1px solid #d8e1e3;
+  background: white;
+  font-size: 12px;
+}
+.efforts [aria-pressed="true"] {
+  background: var(--pale);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.modelPicker .primary {
+  height: 32px;
+  font-size: 13px;
+}
+.limitWindow {
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.limitWindow span {
+  font-size: 12px;
+  color: #65757d;
+}
+.limitWindow progress {
+  display: block;
+  width: 100%;
+  height: 9px;
+  margin: 6px 0 3px;
+  accent-color: var(--accent);
+}
+.limitWindow progress.low {
+  accent-color: #b7791c;
 }
 .sheet .notice {
   margin: 0 0 14px;

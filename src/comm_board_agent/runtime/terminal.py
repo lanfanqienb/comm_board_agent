@@ -115,8 +115,12 @@ class ChatSession:
                     return self.show(view, offset)
                 self.show(view, self.offset if self.revision == view["current_revision_id"] else 0)
                 return recommendations(view, self.shown)
-            if prompt in ("/report", "/report html", "/report md", "生成需求报告"):
-                path = export_report(self.store, self.project_id, "md" if prompt == "/report md" else "html")
+            if prompt in ("/report", "/report html", "/report md", "/report pdf", "生成需求报告"):
+                fmt = prompt.split()[-1] if prompt.startswith("/report ") else "html"
+                try:
+                    path = export_report(self.store, self.project_id, fmt)
+                except ValueError as exc:
+                    return str(exc)
                 return f"已导出需求报告\n{path}"
             match = re.fullmatch(r"(?:/use\s+|采用推荐\s*)([1-9]\d?)", prompt)
             if match:
@@ -138,7 +142,7 @@ class ChatSession:
     def help(self):
         return (("直接输入需求或回答。/questions 查看本批，/next 换一批，/recommend 查看建议，"
                  "/answer 1 答案 指定本批问题，/use 1 采用本批标明的选项，"
-                 "/status 查看状态，/report 导出需求报告，/report md 导出 Markdown。\n"
+                 "/status 查看状态，/report 导出需求报告，/report md 导出 Markdown，/report pdf 导出 PDF。\n"
                  if self.service else "") + "/retry 恢复上轮（可能产生模型费用），/exit 退出。")
 
     def interact(self):

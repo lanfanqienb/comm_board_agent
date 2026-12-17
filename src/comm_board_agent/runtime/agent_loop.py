@@ -17,8 +17,9 @@ from comm_board_agent.requirements.service import RequirementsService
 from comm_board_agent.requirements.guidance import questions
 from comm_board_agent.runtime.recovery import issue, model_issue
 from comm_board_agent.runtime.requirement_context import requirement_request
-from comm_board_agent.runtime.local_chat import local_reply
+from comm_board_agent.runtime.local_chat import chosen_patches, local_reply, saved_reply
 from comm_board_agent.state.store import ProjectStore
+from comm_board_agent.state.preliminary import with_reference
 from comm_board_agent.tools.registry import ToolRegistry
 
 
@@ -69,6 +70,7 @@ class AgentRuntime:
         if state.mode is not None and state.mode != mode:
             raise ValueError(f"mode_conflict: saved project uses {state.mode}")
         state.mode = mode
+        state.last_provider = getattr(self.provider, "channel", "api")
         if not self.requirements_mode:
             state.phase = "general_assistance"
             state.pending_questions = []
@@ -146,6 +148,8 @@ class AgentRuntime:
         state.final_text = None
         run_steps = 0
         starting_tokens = state.input_tokens + state.output_tokens
+        local_steps = self.requirements_mode and getattr(self.provider, "local_requirement_steps", False)
+        tried_choices = False
         while True:
             # A model response is saved before tools run. An interrupted run can
             # finish calls missing a matching output; writes must be idempotent.
@@ -167,8 +171,19 @@ class AgentRuntime:
                         "call_id": call_id,
                         "output": json.dumps(result, ensure_ascii=False),
                     })
-                    self._refresh_requirement_state(state)
+                    after = self._refresh_requirement_state(state)
                     self.store.save(state, "tool_result", {"call_id": call_id, "tool": call.get("name"), "result": result})
+                    if (local_steps and len(pending) == 1 and call.get("name") == "propose_requirement_analysis"
+                            and prompt is not None and state.last_response_status == "completed"
+                            and not (self.pause and self.pause.is_set())):
+                        reply = saved_reply(view, result, after, prompt)
+                        if reply is not None:
+                            state.status = RunStatus.COMPLETED
+                            state.final_text = reply
+                            state.conversation.append({"role": "assistant", "content": reply})
+                            self.store.save(state, "local_reply", {"text": reply, "input_id": view["unprocessed_input_ids"][0]})
+                            return state
+                    view = after
                 continue
             if self.pause and self.pause.is_set():
                 state.status = RunStatus.SUSPENDED
@@ -194,16 +209,35 @@ class AgentRuntime:
                 items, tools = state.conversation, self.tools.schemas()
                 if self.requirements_mode:
                     items, tools = requirement_request(items, tools, state.shown_question_ids)
-                self.progress("model")
-                response = self.provider.create_response(input_items=items, tools=tools)
+                if (local_steps and [t["name"] for t in tools] == ["read_requirement_state"]
+                        and items[-1].get("role") == "user"):
+                    # The only available action is mandatory. Dispatch through
+                    # the normal durable call/result path, with no model cost.
+                    response = {"status": "completed", "local_dispatch": True, "output": [{
+                        "type": "function_call", "call_id": "call_" + uuid4().hex,
+                        "name": "read_requirement_state", "arguments": json.dumps({"project_id": project_id})}]}
+                elif (local_steps and not tried_choices and getattr(self.provider, "direct_choices", False)
+                      and any(t["name"] == "propose_requirement_analysis" for t in tools)
+                      and (args := chosen_patches(view, prompt))):
+                    tried_choices = True
+                    self.progress("selected_choices")
+                    response = {"status": "completed", "local_dispatch": True, "output": [{
+                        "type": "function_call", "call_id": "call_" + uuid4().hex,
+                        "name": "propose_requirement_analysis", "arguments": json.dumps(args, ensure_ascii=False)}]}
+                else:
+                    self.progress("model")
+                    if self.requirements_mode:
+                        items = with_reference(self.store, project_id, view, items)
+                    response = self.provider.create_response(input_items=items, tools=tools)
             except Exception as exc:
                 state.status = RunStatus.SUSPENDED
                 state.last_issue = model_issue(exc)
                 self._refresh_requirement_state(state)
                 self.store.save(state, "model_error", state.last_issue)
                 return state
-            state.steps += 1
-            run_steps += 1
+            if not response.get("local_dispatch"):
+                state.steps += 1
+                run_steps += 1
             state.response_id = response.get("id")
             state.last_response_status = response.get("status")
             state.model = response.get("model", self.provider.model)
@@ -227,6 +261,7 @@ class AgentRuntime:
                                                  "可以重新分析，或补充更明确的条件。")
             self.store.save(state, "model_response", {
                 "response_id": state.response_id,
+                "local_dispatch": bool(response.get("local_dispatch")),
                 "model": state.model,
                 "status": response.get("status"),
                 "usage": usage,

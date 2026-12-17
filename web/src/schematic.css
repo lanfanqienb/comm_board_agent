@@ -1,0 +1,751 @@
+.sch {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.sch > header,
+.sch > footer,
+.scTabs {
+  flex: none;
+  background: white;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.sch > header h2 {
+  font-size: 20px;
+  line-height: 1.3;
+  margin: 7px auto 7px 0;
+  letter-spacing: -0.4px;
+}
+.sch h3 {
+  margin: 0 auto 0 0;
+  font-size: 15px;
+}
+.sch button,
+.sch a,
+.sch footer span,
+.scStatus {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+.sch button {
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: #36585f;
+  font-weight: 500;
+  justify-content: center;
+}
+.sch button:hover:not(:disabled),
+.scTabs button[aria-pressed="true"] {
+  color: #006956;
+  background: #e5f4f0;
+}
+.sch button:disabled {
+  opacity: 0.55;
+}
+.sch button.scPrimary {
+  background: #007d70;
+  color: white;
+  padding: 8px 14px;
+}
+.sch button.scPrimary:hover:not(:disabled) {
+  background: #006b5f;
+  color: white;
+}
+.sch button svg,
+.sch a svg,
+.sch footer span svg,
+.scStatus svg,
+.scTools label svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.scRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.scRow select,
+.scTools label {
+  margin-left: auto;
+  border: 1px solid #d8e5e4;
+  border-radius: 8px;
+  font-size: 13px;
+  background: white;
+  padding: 5px 9px;
+  color: #36585f;
+}
+.scFlag,
+.scOver,
+.scCanvas small {
+  font-size: 12px;
+}
+.scOver {
+  letter-spacing: 0.08em;
+  color: #688285;
+  font-weight: 600;
+}
+.scFlag {
+  color: #925014;
+  border-radius: 8px;
+  padding: 2px 9px;
+  background: #fff2dc;
+}
+.scFlag.good {
+  background: #dbf5e9;
+  color: #116443;
+}
+.sch small,
+.sch i {
+  font-size: 12px;
+  color: #567279;
+}
+.sch i {
+  display: block;
+  margin: 14px 0 8px;
+}
+.sch a,
+.sch strong {
+  color: #007369;
+}
+.sch a {
+  margin-right: 10px;
+  text-decoration: none;
+}
+.sch p {
+  margin: 6px 0;
+  color: #456066;
+}
+.scTabs {
+  padding: 5px 16px;
+}
+.scScroll {
+  flex: 1;
+  min-height: 0;
+  padding: 15px 18px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.scScroll section,
+.scEditor {
+  border: 1px solid #dbe7e7;
+  background: white;
+  border-radius: 13px;
+  margin: 0 0 12px;
+  box-shadow: 0 2px 4px #12343303;
+  overflow: hidden;
+}
+.scScroll section {
+  padding: 15px 18px;
+}
+.scScroll section.scStart {
+  padding: 26px;
+  background: linear-gradient(110deg, #edf9f5, #fff);
+}
+.scStart > svg {
+  width: 35px;
+  height: 35px;
+  color: #00776a;
+  margin-bottom: 10px;
+}
+.scStart p {
+  max-width: 44em;
+  line-height: 1.9;
+}
+.scStart button {
+  padding-left: 0;
+  color: #00776a;
+}
+.scTools {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+  gap: 2px;
+}
+.scTools label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 auto 0 4px;
+  width: min(240px, 40%);
+  color: #637f84;
+}
+.scTools input {
+  border: none;
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  font: inherit;
+}
+.scSplit {
+  display: flex;
+  height: clamp(345px, 50vh, 770px);
+}
+.scSplit nav {
+  flex: none;
+  width: clamp(162px, 21cqw, 215px);
+  padding: 7px 8px;
+  overflow: auto;
+  border-right: 1px solid var(--rule);
+}
+.scSplit nav > b,
+.scSplit nav > small {
+  display: block;
+  margin: 8px;
+}
+.scSplit nav button {
+  display: flex;
+  width: 100%;
+  gap: 9px;
+  justify-content: space-between;
+  text-align: left;
+  padding: 7px 8px;
+  font-size: 12px;
+}
+.scSplit nav button strong {
+  font-family: Consolas, monospace;
+  font-weight: 600;
+  flex: none;
+  max-width: 70%;
+}
+.scSplit nav button span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.scCanvas {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background:
+    radial-gradient(#d9e6e6 0.8px, transparent 0.9px) 0 0 / 17px 17px,
+    #fbfdfd;
+}
+.scCanvas > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  font-family: Consolas, monospace;
+}
+.scCanvas > svg:active {
+  cursor: grabbing;
+}
+.scCanvas small {
+  position: absolute;
+  bottom: 9px;
+  left: 10px;
+  background: #ffffffea;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+.scPart {
+  cursor: pointer;
+}
+.scPart:hover rect {
+  fill: #fff1d6;
+  stroke: #cd7610;
+}
+.sch > footer {
+  border-top: 1px solid var(--rule);
+  max-height: 44%;
+  overflow: auto;
+}
+.sch footer .scRow {
+  justify-content: space-between;
+}
+.sch footer span {
+  color: #845217;
+}
+.sch details {
+  border-top: 1px solid var(--rule);
+  padding: 8px 0;
+}
+.sch summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.sch .scResult {
+  border: none;
+  color: #086758;
+}
+.sch .scResult code {
+  user-select: all;
+}
+.scStatus,
+.scWarn {
+  padding: 9px 18px;
+  background: #e6f6f2;
+  color: #077566;
+  max-height: 20vh;
+  overflow: auto;
+  flex: none;
+}
+.scStatus svg {
+  animation: scSpin 1s linear infinite;
+}
+@keyframes scSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.scWarn,
+.sch .scDanger {
+  background: #fff2ec;
+  color: #a43b1a;
+}
+.sch article {
+  padding-top: 13px;
+  margin-top: 13px;
+  border-top: 1px solid var(--rule);
+}
+.scOptions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 10px 0;
+  gap: 10px;
+}
+.scOptions div {
+  background: #f5f8f8;
+  border-radius: 9px;
+  padding: 10px;
+}
+.scOptions p {
+  font-family: Consolas, monospace;
+}
+.sch section .scRow > strong {
+  margin-left: auto;
+}
+@container (max-width:590px) {
+  .sch > header,
+  .sch > footer,
+  .scScroll,
+  .scScroll section {
+    padding: 10px;
+  }
+  .sch > header h2 {
+    font-size: 16px;
+  }
+  .scScroll {
+    scrollbar-gutter: auto;
+  }
+  .scOptions {
+    grid-template-columns: 1fr;
+  }
+  .scTools button,
+  .scTabs button,
+  .sch > header button {
+    padding: 6px;
+  }
+  .scTools label {
+    flex: 1;
+    min-width: 90px;
+  }
+  .scTools small {
+    display: none;
+  }
+  .scSplit {
+    flex-direction: column;
+    height: 460px;
+  }
+  .scSplit nav {
+    width: 100%;
+    max-height: 145px;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .scCanvas {
+    min-height: 0;
+  }
+  .scCanvas small {
+    font-size: 10px;
+  }
+}
+
+.scPages {
+  display: flex;
+  overflow: auto;
+  gap: 5px;
+  align-items: center;
+  background: #f5f9f8;
+  border-bottom: 1px solid var(--rule);
+  padding: 8px;
+}
+.scPages button {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.scPages b {
+  font:
+    600 11px Consolas,
+    monospace;
+  color: #55747a;
+}
+.scPages button[aria-pressed="true"] {
+  background: #fff;
+  color: #007564;
+  box-shadow: 0 1px 4px #00382a1a;
+  outline: 1px solid #a6d6cb;
+}
+.scPages button[aria-pressed="true"] b {
+  color: #00836b;
+}
+.sch .scInfo {
+  margin: 10px 7px;
+  padding: 9px;
+  background: #f0f7f6;
+  border-radius: 7px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.scInfo button {
+  padding: 0;
+}
+.scChanges form {
+  margin: 12px 0 6px;
+}
+.scChanges input {
+  padding: 9px 12px;
+  border: 1px solid #ccdedc;
+  min-width: 130px;
+  flex: 1;
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ink);
+}
+.scChanges input:focus {
+  outline: 2px solid #007569;
+}
+.scChanges > .scRow:last-of-type button {
+  background: #f4f8f8;
+  font-size: 12px;
+  border: 1px solid #e3edec;
+}
+.scChanges .scDiff {
+  max-height: 235px;
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  margin: 12px 0;
+}
+.scDiff > div {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  border-bottom: 1px solid #ebf1f0;
+  overflow-wrap: anywhere;
+  padding: 9px 12px;
+}
+.scDiff > div:last-child {
+  border: 0;
+}
+.scDiff small {
+  display: block;
+  font:
+    12px/1.8 Consolas,
+    monospace;
+}
+.scQuestions {
+  background: #f0f8f6;
+  border-radius: 9px;
+  margin-top: 12px;
+  padding: 12px 15px;
+}
+.scQuestions b,
+.scPassed summary,
+.sch .scQuestions button,
+.sch .scChecklist button {
+  color: #006f62;
+}
+.scChecklist details {
+  margin-top: 8px;
+}
+.scChecklist article {
+  margin-top: 7px;
+  padding: 12px 6px 5px;
+}
+.scChecklist p,
+.scInfo,
+.scPages {
+  overflow-wrap: anywhere;
+}
+.sch .scChecklist article button {
+  background: #f1f7f7;
+  font-size: 12px;
+}
+.scSplit nav {
+  overflow-wrap: anywhere;
+}
+.scSplit nav button {
+  min-width: 0;
+}
+.scSplit nav button strong {
+  overflow-wrap: anywhere;
+}
+.scSplit nav button span {
+  min-width: 0;
+}
+@container (max-width:590px) {
+  .scPages button {
+    padding: 6px 8px;
+  }
+  .scSplit {
+    height: 420px;
+  }
+  .scChanges .scRow {
+    gap: 4px;
+  }
+  .scChanges form input {
+    font-size: 12px;
+  }
+}
+
+.scMap {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 14px clamp(9px, 2cqw, 24px);
+  background:
+    radial-gradient(#dce8e7 0.85px, transparent 0.9px) 0 0/16px 16px,
+    #f8fbfb;
+}
+.scMapHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 6px;
+  gap: 4px;
+}
+.scMapHeader small {
+  font-weight: 400;
+}
+.scNetRow {
+  --wire: #20877e;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  max-width: 740px;
+  margin: auto;
+  min-height: 65px;
+}
+.scNetRow.rail {
+  --wire: #b4582c;
+}
+.sch .scNetRow button {
+  background: white;
+  display: flex;
+  align-items: start;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 12px;
+  border: 1px solid #cedfdd;
+  box-shadow: 0 1px 3px #002c2308;
+  text-align: left;
+  min-width: 0;
+  line-height: 1.5;
+}
+.scNetRow button span {
+  font:
+    600 13px/1.5 Consolas,
+    monospace;
+}
+.scNetRow em {
+  font: 500 11px sans-serif;
+  color: #027769;
+}
+.scNetRow button small {
+  color: #4c6a71;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.sch .scNetRow .scLine {
+  position: relative;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  min-height: 48px;
+}
+.scLine:before {
+  content: "";
+  height: 1px;
+  position: absolute;
+  width: 100%;
+  top: 50%;
+  background: var(--wire);
+}
+.scLine span {
+  position: relative;
+  background: #eef7f5;
+  color: var(--wire);
+  padding: 2px 7px;
+  max-width: 100%;
+  border-radius: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rail .scLine span {
+  background: #fff2e8;
+}
+.scLine small {
+  position: absolute;
+  top: 76%;
+  font-size: 11px;
+}
+.sch .scTools .scView {
+  background: #eff6f5;
+  color: #006c60;
+  font-size: 12px;
+}
+@container (max-width:590px) {
+  .sch .scNetRow button {
+    padding: 5px 6px;
+  }
+  .scNetRow {
+    min-height: 59px;
+    grid-template-columns: minmax(0, 1fr) 96px minmax(0, 1fr);
+  }
+  .scLine small,
+  .scNetRow button small {
+    font-size: 11px;
+  }
+  .scMapHeader small {
+    font-size: 10px;
+  }
+  .scNetRow button span {
+    font-size: 12px;
+  }
+  .scTools {
+    gap: 0;
+    padding: 6px;
+  }
+  .scTools label {
+    width: 100px;
+    min-width: 60px;
+  }
+}
+
+.sch .scDrive {
+  background: linear-gradient(115deg, #fffbf5, #fff 92%);
+  border-color: #f1d9b6;
+}
+.scDrive > p b,
+.sch .scDrive h3 {
+  color: #8d500c;
+}
+.scDrive > p {
+  line-height: 1.7;
+}
+.scDrive details {
+  margin-top: 12px;
+}
+.scDriveInputs {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 14px 0;
+}
+.scDriveInputs label {
+  font-size: 12px;
+  min-width: 0;
+}
+.scDriveInputs input {
+  display: block;
+  font: inherit;
+  width: 100%;
+  border: 1px solid var(--rule);
+  padding: 7px;
+  border-radius: 6px;
+  background: white;
+  margin-top: 5px;
+}
+@container (max-width:590px) {
+  .scDriveInputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sch .scSurplus {
+  margin: 8px 0 10px;
+  background: #fff8ed;
+  color: #844805;
+  border: 1px solid #ecd9b8;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+}
+.sch .scSurplus summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.sch .scSurplus b {
+  display: inline-block;
+  min-width: 76px;
+}
+
+.scApproval .scModes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 10px 0 6px;
+  padding: 0;
+  border: 0;
+}
+.scModes label {
+  display: flex;
+  flex: 1 1 105px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #3e5661;
+  cursor: pointer;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 8px 5px;
+}
+.scModes label:hover {
+  background: #f4f8f8;
+}
+.scModes input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: #007d70;
+}
+.scModes label:has(:checked) {
+  color: #00675c;
+  border-color: #008474;
+  background: #e9f7f3;
+  font-weight: 600;
+}
+.scModes label:has(:focus-visible) {
+  outline: 2px solid #008474;
+  outline-offset: 2px;
+}
+.scApproval > small {
+  display: block;
+  margin-bottom: 10px;
+}
+.scApproval p {
+  margin: 6px 0 2px;
+}
+.scResult code {
+  overflow-wrap: anywhere;
+}

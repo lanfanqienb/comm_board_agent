@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
-from comm_board_agent.requirements.models import AssumptionQuestionSnapshot, CandidateQuestionSnapshot, DomainQuestionSnapshot, PrecheckQuestionSnapshot, ClarificationAnswerSnapshot, RequirementAnalysisProposal, SourceRef
+from comm_board_agent.requirements.models import AssumptionQuestionSnapshot, GuidedQuestionSnapshot, CandidateQuestionSnapshot, DomainQuestionSnapshot, PrecheckQuestionSnapshot, ClarificationAnswerSnapshot, RequirementAnalysisProposal, SourceRef
 from comm_board_agent.requirements.criteria import apply_criteria, checked_criteria, criterion_business
 from comm_board_agent.requirements.rules import normalize_measurement, reject_invalid_unicode, resolve_rule, UNIT_RULE_SOURCE
 from comm_board_agent.requirements.assumptions import assumption_business, checked_assumptions, apply_assumptions, sync_assumption_questions
@@ -106,6 +106,8 @@ def proposal_digest(proposal: RequirementAnalysisProposal) -> str:
         payload["goal"]["goal_text"] = normalize_text(payload["goal"]["goal_text"])
         payload["goal"]["goal_source"] = _unique_sorted(payload["goal"]["goal_source"])
     for item in payload["item_patches"]:
+        if not item.get("addresses_question"):
+            item.pop("addresses_question", None)
         if item["operation"] != "withdraw" and item["value"] is None and item["unit"] is None:
             # Preserve retry identities of proposals made before explicit values.
             item.pop("value")
@@ -133,6 +135,8 @@ def proposal_digest(proposal: RequirementAnalysisProposal) -> str:
             domain.pop("package_version")
         domain["sources"] = _unique_sorted(domain["sources"])
     for question in payload["question_suggestions"]:
+        if not question.get("decision"):
+            question.pop("decision", None)
         for key in ("prompt", "reason", "expected_value_type", "expected_unit"):
             if question[key] is not None:
                 question[key] = normalize_text(question[key])
@@ -251,7 +255,7 @@ _CANDIDATE_REASON_PREFIX = "分析建议（必要性尚未核验）："
 
 
 def _require_supported_snapshot(revision: dict[str, Any]) -> None:
-    if revision.get("evidence_semantics_version", 1) not in {1, 2, 3}:
+    if revision.get("evidence_semantics_version", 1) not in {1, 2, 3, 4}:
         raise RequirementAnalysisError("invalid_snapshot", "Unsupported evidence semantics version")
     for key in _UNSUPPORTED_COLLECTIONS:
         if revision.get(key) != []:
@@ -301,6 +305,8 @@ def _question_business(question: dict[str, Any]) -> dict[str, Any]:
         reason = reason[len(_CANDIDATE_REASON_PREFIX):]
     if not reason.strip():
         raise RequirementAnalysisError("invalid_question", "Question reason must contain an actual explanation")
+    if question.get("decision"):
+        result["decision"] = question["decision"]
     result["reason"] = _CANDIDATE_REASON_PREFIX + reason
     result["affected_item_ids"] = sorted(set(question["affected_item_ids"]))
     result["impact"] = _unique_sorted([normalize_text(value) for value in question["impact"]])
@@ -308,14 +314,15 @@ def _question_business(question: dict[str, Any]) -> dict[str, Any]:
 
 
 def _checked_question(question: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any]:
-    if set(question) != set(CandidateQuestionSnapshot.model_fields):
+    candidate = GuidedQuestionSnapshot if "decision" in question else CandidateQuestionSnapshot
+    if set(question) != set(candidate.model_fields):
         raise RequirementAnalysisError("invalid_question_snapshot", "Question snapshot fields do not match the supported contract")
     try:
         schema = (DomainQuestionSnapshot if question.get("requirement_key") is not None else
                   AssumptionQuestionSnapshot if question.get("allow_recommendation_adoption") is True else
                   PrecheckQuestionSnapshot if (question["reason"].startswith(("precheck:logic_level_consistency:", "precheck:simultaneous_power_protection:", "generic:must_needs_clarification:"))
                                                or question["reason"].startswith("generic:empty_record_scope") and question["blocking"]) else
-                  CandidateQuestionSnapshot)
+                  candidate)
         checked = schema.model_validate(question).model_dump(mode="json")
     except ValidationError as exc:
         raise RequirementAnalysisError("invalid_question_snapshot", "Question snapshot is invalid") from exc
@@ -439,6 +446,8 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
     payload = proposal.model_dump(mode="json")
     if not (proposal.goal or proposal.item_patches or proposal.domain_suggestions or proposal.question_suggestions or proposal.criterion_patches or proposal.assumption_suggestions or proposal.noncritical_unknown_patches or proposal.risk_note_patches):
         raise RequirementAnalysisError("content_change_required", "An ordinary analysis must change content; use explicit no_change with evidence otherwise")
+    from comm_board_agent.requirements.followup import check_merge
+    check_merge(payload, current, inputs[proposal.input_id]["raw_text"], inputs)
     goal = payload["goal"]
     if goal is None:
         if current is None:
@@ -461,6 +470,7 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
 
     by_id = {item["item_id"]: item for item in items}
     update_ids = [patch["item_id"] for patch in payload["item_patches"] if patch["operation"] in {"update", "withdraw"}]
+    evidence_only = set()
     if len(update_ids) != len(set(update_ids)):
         raise RequirementAnalysisError("duplicate_item_update", "A proposal cannot update the same item more than once")
     if any(item_id not in by_id for item_id in update_ids):
@@ -489,8 +499,14 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
             "package_id": patch["package_id"], "requirement_key": patch["requirement_key"],
             "impact_scope": sorted(set(patch["impact_scope"])),
         }
+        link = patch.get("addresses_question")
+        if link and patch["status"] == "user_stated" and current and any(
+                q["question_id"] == link and not q["blocking"] and not q["allow_recommendation_adoption"]
+                and not q["requirement_key"] and q["status"] == "open" for q in current["questions"]):
+            business_fields["addresses_question"] = link
         if patch["operation"] == "update":
             item_id = patch["item_id"]
+            by_id[item_id].pop("addresses_question", None)
             if by_id[item_id].get("package_id") and not {"package_id", "requirement_key", "impact_scope"} <= model_patch.model_fields_set:
                 raise RequirementAnalysisError("explicit_package_required", "Replacing a packaged item requires explicit package_id, requirement_key and impact_scope")
             if by_id[item_id]["priority"] == "must" and patch["priority"] != "must" and not explicit_action(
@@ -498,9 +514,10 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
                 raise RequirementAnalysisError("explicit_downgrade_required", "A must requirement cannot be downgraded by moving it into a risk or unknown")
             if (by_id[item_id].get("value") is not None or by_id[item_id].get("unit") is not None) and not {"value", "unit"} <= model_patch.model_fields_set:
                 raise RequirementAnalysisError("explicit_measurement_required", "Replacing an item with an existing measurement requires explicit value and unit (including null to clear)")
-            if item_signature(patch) == item_signature(by_id[item_id]) and not repairs_field_evidence(
-                    current, by_id[item_id], business_fields, inputs):
-                raise RequirementAnalysisError("content_change_required", "An update must change actual item content, not just sources")
+            if item_signature(patch) == item_signature(by_id[item_id]):
+                if not repairs_field_evidence(current, by_id[item_id], business_fields, inputs):
+                    raise RequirementAnalysisError("content_change_required", "An update must change actual item content, not just sources")
+                evidence_only.add(item_id)
             # The prior snapshot stays immutable. Keep logical identity and
             # metadata, but replace supported fields and cite the new statement.
             by_id[item_id] = {**by_id[item_id], **business_fields}
@@ -543,7 +560,8 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
     questions = [{**q, "revision_id": revision_id} for q in current["questions"]] if current else []
     signatures = {canonical_json(_question_business(q)) for q in questions if q["status"] == "open"}
     suggested = set()
-    for suggestion in payload["question_suggestions"]:
+    suggestions = payload["question_suggestions"]
+    for suggestion in suggestions:
         if suggestion["reason"].startswith(("precheck:logic_level_consistency:", "precheck:simultaneous_power_protection:", "generic:empty_record_scope", "generic:must_needs_clarification:")):
             raise RequirementAnalysisError("invalid_question", "Program precheck questions cannot be proposed by the model")
         sources = _current_sources(suggestion["sources"], inputs, proposal.input_id)
@@ -564,7 +582,8 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
                           "allow_recommendation_adoption": False, "recommendation_assumption_id": None})
         business_changed = True
     criteria, criterion_item_changes, criteria_changed = apply_criteria(
-        payload["criterion_patches"], current, items, inputs, proposal.input_id, revision_id, project_id, now, update_ids)
+        payload["criterion_patches"], current, items, inputs, proposal.input_id, revision_id, project_id, now,
+        update_ids, evidence_only=evidence_only)
     changed_ids = sorted(set(changed_ids) | criterion_item_changes)
     business_changed = business_changed or criteria_changed
     assumptions, assumptions_changed = apply_assumptions(payload["assumption_suggestions"], current, inputs,
@@ -585,7 +604,7 @@ def build_revision(proposal: RequirementAnalysisProposal, current: dict[str, Any
         "risk_notes": current["risk_notes"] if current else [],
         "digest_algorithm": "req-content-v2:sha256", "created_by": "program", "created_at": now,
         "change_reason": "Validated model analysis proposal", "changed_item_ids": sorted(changed_ids),
-        "evidence_semantics_version": 3,
+        "evidence_semantics_version": 4,
     }
     business_changed = apply_annotations(proposal, revision, inputs) or business_changed
     sync_domain_questions(revision, inputs, now)

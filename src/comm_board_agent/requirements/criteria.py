@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 import re
 from typing import Any
 from uuid import uuid4
@@ -9,13 +10,46 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from comm_board_agent.requirements.models import AcceptanceCriterionSnapshot
+from comm_board_agent.requirements.rules import normalize_measurement
 
 
-def criterion_status(criterion: dict[str, Any]) -> str:
+def _matches_target(comparison, item):
+    """Reject stale direct thresholds. Do not guess the meaning of derived metrics."""
+    label, _, target, unit = comparison.groups()
+    key = item.get("requirement_key")
+    if key == "uart_framing":
+        frames = re.findall(r"(?<![A-Za-z0-9])[5-9][NEO](?:1\.5|1|2)(?![A-Za-z0-9])", label)
+        return all(frame == item["value"] for frame in frames)
+    if key == "target_power_enabled" and re.search(r"供电启用|target_power_enabled", label):
+        return target.lower() == str(item["value"]).lower()
+    if target.lower() in {"true", "false"}:
+        return True
+    if key == "channel_count" and re.search(r"通道数|路数|channel_count", label):
+        return type(item["value"]) is int and Decimal(target) == item["value"]
+    if key in {"max_baud_rate", "default_baud_rate"}:
+        other = r"默认|default" if key == "max_baud_rate" else r"最高|最大|maximum|\bmax\b"
+        if re.search(other, label, re.I):
+            return False
+        if unit == "bps" or (not unit and re.search(r"波特率|速率|baud", label, re.I)):
+            return type(item["value"]) is int and Decimal(target) == item["value"]
+    if not unit or not item.get("unit") or not isinstance(item["value"], (str, int)) or type(item["value"]) is bool:
+        return True
+    if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", str(item["value"])):
+        return True
+    try:
+        number, normalized_unit, _ = normalize_measurement(target, unit)
+    except ValueError:
+        return False
+    if normalized_unit != item["unit"]:
+        return not (key and unit in {"V", "mV", "A", "mA", "bps", "°C", "mm"})
+    return Decimal(number) == Decimal(item["value"])
+
+
+def criterion_status(criterion: dict[str, Any], items=None) -> str:
     """Only one explicit metric/comparator/finite target clause is recognized.
 
-    This establishes a syntactically testable threshold, not whether the method
-    measures the right physical quantity or covers the domain requirements.
+    On a new write check a single linked scalar for a stale threshold too.
+    This does not establish that the method measures the right physical quantity.
     """
     text = criterion["pass_condition"].strip()
     vague = ("良好", "正常", "合适", "尽量", "大概", "左右", "若干", "适当", "差不多",
@@ -30,6 +64,9 @@ def criterion_status(criterion: dict[str, Any]) -> str:
     if comparison is None or not re.search(r"[A-Za-z\u4e00-\u9fff]", comparison.group(1)):
         return "unverifiable"
     if comparison.group(3).lower() in {"true", "false"} and (comparison.group(2) not in {"=", "==", "等于"} or comparison.group(4)):
+        return "unverifiable"
+    if items is not None and len(criterion["item_ids"]) == 1 and not _matches_target(
+            comparison, items[criterion["item_ids"][0]]):
         return "unverifiable"
     return "defined" if criterion["method"].strip() and criterion["evidence_expected"].strip() else "unverifiable"
 
@@ -76,7 +113,8 @@ def checked_criteria(revision: dict[str, Any]) -> list[dict[str, Any]]:
 
 def apply_criteria(patches: list[dict[str, Any]], current: dict[str, Any] | None, items: list[dict[str, Any]],
                    inputs: dict[str, dict[str, Any]], input_id: str, revision_id: str,
-                   project_id: str, now: str, updated_item_ids: list[str]) -> tuple[list[dict[str, Any]], set[str], bool]:
+                   project_id: str, now: str, updated_item_ids: list[str], *,
+                   evidence_only: frozenset[str] | set[str] = frozenset()) -> tuple[list[dict[str, Any]], set[str], bool]:
     from comm_board_agent.requirements.analysis import RequirementAnalysisError, _current_sources, _unique_sorted, canonical_json
     by_item = {i["item_id"]: i for i in items}
     criteria = {c["criterion_id"]: {**c, "revision_id": revision_id} for c in current["acceptance_criteria"]} if current else {}
@@ -92,8 +130,14 @@ def apply_criteria(patches: list[dict[str, Any]], current: dict[str, Any] | None
                 criterion.update(item_ids=retained, status="unverifiable")
             else:
                 del criteria[key]
+    invalidated = set(updated_item_ids) - evidence_only
     for criterion in criteria.values():
-        if set(criterion["item_ids"]) & set(updated_item_ids) and criterion["status"] == "defined":
+        if criterion["status"] != "defined":
+            continue
+        # Verifying the source of an unchanged candidate keeps an existing
+        # matching threshold, but never revives an obsolete or invalid one.
+        if invalidated.intersection(criterion["item_ids"]) or (
+                evidence_only.intersection(criterion["item_ids"]) and criterion_status(criterion, by_item) != "defined"):
             criterion["status"] = "unverifiable"
             changed_items.update(criterion["item_ids"])
             changed = True
@@ -117,11 +161,12 @@ def apply_criteria(patches: list[dict[str, Any]], current: dict[str, Any] | None
         if signature in proposed:
             raise RequirementAnalysisError("duplicate_criterion_patch", "Repeated criterion patches are not allowed")
         proposed.add(signature)
-        status = criterion_status(business)
+        status = criterion_status(business, by_item)
         if patch["operation"] == "update":
             key = patch["criterion_id"]
             previous = criteria[key]
-            if criterion_business(previous) == business and previous["status"] == status:
+            if (criterion_business(previous) == business and previous["status"] == status
+                    and not invalidated.intersection(previous["item_ids"])):
                 raise RequirementAnalysisError("content_change_required", "An unchanged criterion cannot consume an input")
             changed_items.update(previous["item_ids"])
             criteria[key] = {**previous, **business, "status": status}

@@ -1,0 +1,498 @@
+.boardUI {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: 14px;
+  --line: #deeaeb;
+  --ink: #193941;
+  --accent: #007e71;
+  color: var(--ink);
+}
+.boardUI[hidden] {
+  display: none !important;
+}
+.boardUI :is(svg) {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.boardUI :is(h3, p) {
+  margin: 0;
+}
+.boardUI small {
+  color: #526b74;
+  line-height: 1.6;
+  display: block;
+  font-size: 12px;
+}
+.boardUI a,
+.boardUI .link {
+  color: #007668;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.boardUI .link {
+  padding: 4px 0;
+  height: auto;
+  gap: 4px;
+  max-width: 100%;
+}
+.boardUI :is(input:not([type="checkbox"]), select) {
+  display: block;
+  padding: 6px 8px;
+  background: white;
+  border-radius: 7px;
+  border: 1px solid #ccdddf;
+  color: var(--ink);
+  min-width: 0;
+  max-width: 100%;
+  font: inherit;
+  line-height: 1.35;
+  height: 35px;
+}
+.boardUI :is(button, input, select):focus-visible {
+  outline: 2px solid #178c83;
+  outline-offset: 1px;
+}
+.boardUI :is(label, summary) {
+  color: #45626a;
+  font-size: 13px;
+  min-width: 0;
+  max-width: 100%;
+}
+.boardUI label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.boardUI input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.boardUI label input[type="number"] {
+  width: 84px;
+}
+.boardUI :is(.primary, .outline) {
+  min-height: 35px;
+  height: auto;
+  font-size: 13px;
+  padding: 7px 12px;
+  white-space: normal;
+}
+.boardFlex {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.boardFlex > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.boardFlex > b:first-child,
+.boardFlex > h3:first-child {
+  margin-right: auto;
+}
+.boardFlex b,
+.boardTabs b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.boardUI summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.boardUI summary > svg:last-child {
+  margin-left: auto;
+}
+.boardUI details[open] > summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.batchBox,
+.boardCard {
+  border: 1px solid var(--line);
+  padding: 16px;
+  margin: 0;
+  min-width: 0;
+  border-radius: 14px;
+  background: white;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.batchBox {
+  border-color: #c2e0dd;
+  background: linear-gradient(115deg, #f0faf8, white);
+}
+.batchBox b svg,
+.boardTabs svg {
+  color: var(--accent);
+}
+.batchBox details {
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.batchProgress {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+}
+.batchProgress progress {
+  accent-color: var(--accent);
+  width: 23%;
+  height: 10px;
+}
+.batchLine {
+  display: grid;
+  grid-template-columns: 1.3fr 88px 1fr 1.6fr;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.batchLine label {
+  flex-wrap: nowrap;
+}
+.batchLine button {
+  justify-self: start;
+}
+.boardJump {
+  background: #e6f5f2;
+  color: #05736a;
+  text-align: left;
+  padding: 12px 16px;
+  border-radius: 10px;
+  line-height: 1.65;
+  white-space: normal;
+}
+.boardJump:hover {
+  background: #d8eeeb;
+}
+.boardPage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.lotGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  gap: 8px;
+}
+.lotGrid button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 4px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  font-size: 13px;
+  text-align: left;
+  line-height: 1.6;
+  padding: 12px 14px;
+  min-width: 0;
+}
+.lotGrid button:hover,
+.lotGrid button[aria-pressed="true"] {
+  border-color: #39a194;
+  background: #ebf8f5;
+  color: #006b5d;
+}
+.lotGrid strong {
+  font-size: 18px;
+}
+.boardFold,
+.costLine {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.boardFold[open] > * + *,
+.costLine > * + * {
+  margin-top: 10px;
+}
+.boardFold summary b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.boardFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
+  gap: 8px;
+}
+.boardFields label {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  justify-content: flex-end;
+  font-size: 12px;
+}
+.boardUI .boardFields label input {
+  width: 100%;
+}
+.boardHint,
+.powerRead,
+.padInfo {
+  padding: 12px 14px;
+  background: #f4f8f8;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.boardHint p {
+  margin: 4px 0 0;
+}
+.boardUI [data-state="pass"] {
+  color: #006f5a;
+}
+.boardUI [data-state="pending"] {
+  color: #855011;
+}
+.boardUI [data-state="fail"] {
+  color: #ae3027;
+}
+.boardTag {
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 2px 7px;
+  background: #ddf5eb;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.boardTag[data-state="pending"],
+.boardHint[data-state="pending"] {
+  background: #fff7e9;
+}
+.boardTag[data-state="fail"],
+.boardHint[data-state="fail"] {
+  background: #fff1ed;
+}
+.boardHint .boardTag {
+  padding: 0;
+  margin-right: 7px;
+  font-weight: 650;
+}
+.powerRead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.pinLayout {
+  display: grid;
+  grid-template-columns: minmax(350px, 1.2fr) minmax(280px, 1fr);
+  gap: 26px;
+}
+.pinLayout > div {
+  min-width: 0;
+}
+.pinMap {
+  position: relative;
+  width: min(100%, 510px);
+  margin: 12px auto;
+  aspect-ratio: 1;
+  container-type: inline-size;
+}
+.pinCore {
+  position: absolute;
+  inset: 15%;
+  background: #18434a;
+  color: #eaf8f6;
+  display: grid;
+  align-content: center;
+  text-align: center;
+  gap: 2%;
+  border-radius: 6%;
+  border: 5px solid #28545b;
+  box-shadow: inset 0 0 0 1px #13373d;
+  font-size: 3cqw;
+}
+.pinCore strong {
+  font: 600 4.7cqw monospace;
+  letter-spacing: 0.02em;
+}
+.pinCore:before {
+  content: "";
+  position: absolute;
+  left: 5%;
+  top: 5%;
+  width: 4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #9fc4bb;
+}
+.boardUI .pinPad {
+  position: absolute;
+  height: 3.88%;
+  width: 13%;
+  padding: 0;
+  letter-spacing: -0.04em;
+  border: 0;
+  border-radius: 3px;
+  white-space: nowrap;
+  font: 600 2.35cqw/1 monospace;
+}
+.pinPad:hover,
+.pinPad[aria-pressed="true"] {
+  outline: 2px solid #004e50;
+  z-index: 1;
+}
+.pinLayout [data-kind] {
+  color: #285b95;
+  background: #deedfb;
+}
+.pinLayout [data-kind="fixed"] {
+  color: #52616a;
+  background: #e7eaee;
+}
+.pinLayout [data-kind="free"] {
+  background: #f2f7f8;
+  color: #598181;
+}
+.pinLayout [data-kind="adc"] {
+  color: #006e58;
+  background: #bceee2;
+}
+.pinLayout [data-kind="pwm"] {
+  color: #875205;
+  background: #ffebc3;
+}
+.pinLayout [data-kind="encoder"] {
+  color: #6244a1;
+  background: #eae1ff;
+}
+.pinLayout [data-kind="gpio"] {
+  color: #356a29;
+  background: #dbf4d2;
+}
+.padKey {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  margin-bottom: 12px;
+}
+.padKey span {
+  border-radius: 4px;
+  padding: 2px 6px;
+}
+.pinRow {
+  display: grid;
+  grid-template-columns: 1fr minmax(98px, auto);
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+.pinRow button {
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  min-width: 0;
+  color: var(--ink);
+}
+.pinRow[data-focus="true"] {
+  background: #e9f8f4;
+}
+.pinRow select {
+  font-size: 12px;
+}
+.signalRows {
+  max-height: 570px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+@container (max-width:700px) {
+  .pinLayout {
+    grid-template-columns: 100%;
+  }
+  .batchLine {
+    grid-template-columns: 1fr 95px;
+  }
+  .batchLine button {
+    grid-column: 1/-1;
+  }
+  .batchLine > input {
+    grid-column: 1/-1;
+  }
+  .lotGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .boardCard {
+    padding: 12px;
+  }
+}
+@container (max-width:390px) {
+  .boardUI .boardFlex > label {
+    flex: 1 1 100%;
+  }
+  .boardFlex label select {
+    max-width: 100%;
+  }
+  .boardFold,
+  .costLine,
+  .lotGrid button {
+    padding: 9px;
+  }
+  .boardCard {
+    padding: 8px;
+  }
+  .railCheck summary {
+    flex-wrap: wrap;
+  }
+  .boardUI .boardFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.boardUI .allocation {
+  padding: 8px 10px;
+  margin-top: 9px;
+  background: #f6f9f9;
+}
+.allocation[open] > div {
+  display: grid;
+  grid-template-columns: 75px 1fr;
+  align-items: baseline;
+  font-size: 12px;
+}
+.boardUI .pinRow button {
+  display: block;
+  text-align: left;
+  padding: 2px 6px;
+  line-height: 1.5;
+}
+.boardUI .pinRow button small {
+  margin-top: 2px;
+}
+.boardUI .railCheck[data-state="fail"] {
+  border-color: #e2aaa0;
+}
+.boardUI .batchLine button {
+  word-break: break-word;
+}
+@container (max-width:420px) {
+  .boardUI .pinPad {
+    font-size: 2.45cqw;
+    font-weight: 700;
+  }
+  .boardUI .padInfo select {
+    width: 100%;
+  }
+  .boardPage > .boardFlex .outline,
+  .boardPage > .boardFlex .primary {
+    flex: 1 0 42%;
+  }
+  .boardPage > .boardFlex h3 {
+    flex: 1 0 50%;
+  }
+}

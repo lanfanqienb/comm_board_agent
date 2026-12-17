@@ -214,6 +214,7 @@ def normalized_field_value(field: Any, value: Any) -> Any:
 
 def _field_evidence(item: dict[str, Any], field: Any, inputs: dict[str, dict[str, Any]],
                     trusted: list[dict[str, Any]], evidence_semantics_version: int = 1) -> bool:
+    from comm_board_agent.requirements.engineering import current_assertion
     from comm_board_agent.requirements.rules import normalize_measurement
     key, value = item.get("requirement_key"), item["value"]
     for fact in trusted:
@@ -245,8 +246,11 @@ def _field_evidence(item: dict[str, Any], field: Any, inputs: dict[str, dict[str
             if evidence_semantics_version >= 3:
                 if re.search(r"是否|假如|如果|不确定|未确定|仅举例|例如|可能是", context):
                     continue
-                change = re.search(r"从\s*\d+(?:\.\d+)?\s*(?:mA|A|mV|V)\s*(?:改成|改为|调整为)", context)
-                if change:
+                if evidence_semantics_version >= 4:
+                    fragment = current_assertion(context, left - matched.start(), right - matched.start())
+                    if not fragment:
+                        continue
+                elif change := re.search(r"从\s*\d+(?:\.\d+)?\s*(?:mA|A|mV|V)\s*(?:改成|改为|调整为)", context):
                     if left > matched.start() + change.start() or right <= matched.start() + change.end():
                         continue
                     fragment = raw[left:matched.start()+change.start()] + raw[matched.start()+change.end():right]
@@ -327,6 +331,9 @@ def _field_evidence(item: dict[str, Any], field: Any, inputs: dict[str, dict[str
             if re.search(r"(?<![A-Za-z0-9_])" + re.escape(str(value)) + r"(?![A-Za-z0-9_])", text):
                 return True
         elif mode == "integer":
+            if (evidence_semantics_version >= 4 and item["unit"] == "bps"
+                    and re.search(r"\d\s*(?:mA|A|mV|V|mm|°C|路|Hz|kbps|Mbps)(?![A-Za-z])", text, re.I)):
+                continue
             numbers = {int(number) for number in re.findall(r"(?<![A-Za-z0-9_.])([+-]?[0-9]+)(?![0-9.])", text)}
             # Multiple distinct values in one source clause have ambiguous roles.
             # Ask for a precise span or a trusted field answer, rather than take
@@ -396,7 +403,7 @@ def repairs_field_evidence(current, original, updated, inputs):
     binding = next(b for b in current["applied_rule_packages"] if b["package_id"] == original["package_id"])
     package = package_by_id(binding["package_id"], binding["version"])
     field = package.configuration["required_information_rules"][original["requirement_key"]]
-    return field_satisfied(updated, field, inputs, evidence_semantics_version=3)
+    return field_satisfied(updated, field, inputs, evidence_semantics_version=4)
 
 
 def _required(package: DomainRulePackage, items: list[dict[str, Any]], scope: str, inputs: dict[str, dict[str, Any]],
@@ -538,6 +545,40 @@ def domain_question_info(question: dict[str, Any]) -> dict[str, Any] | None:
         raise RequirementAnalysisError("invalid_domain_question", "Program field question metadata or rule provenance is invalid") from exc
 
 
+def _settled_interface_question(prompt, verified, endpoints_known):
+    """Recognize narrow, single-topic prompts only, including their optional hints."""
+    if "design_function" not in verified:
+        return False
+    prompt = re.sub(r"\s+", "", prompt)
+    if re.fullmatch(r"(?:这个)?(?:UART)?转接板(?:具体|需要)?在什么接口或设备之间转换"
+                    r"(?:？请明确两端接口及信号类型)?", prompt, re.I):
+        return "信号" not in prompt or "uart_signals" in verified
+    if re.fullmatch(r"(?:你|您)?(?:希望|要|想|需要)(?:实现|做)?(?:哪种|什么)(?:转接|转换)(?:功能|方式)"
+                    r"(?:[？?，,]例如[：:]?(?:USB|UART|TTL|RS-?232|RS-?485|转|电平|换|与|或|互|还|是|仅|接头|引脚|排列|[，,、/↔])+)?", prompt, re.I):
+        return True
+    if re.fullmatch(r"(?:这个)?(?:UART)?转接板两端(?:分别)?(?:要|需要)?连接(?:什么|哪些)设备"
+                    r"(?:[？?，,](?:各自|分别)使用什么接口)?", prompt, re.I):
+        return endpoints_known and ("接口" not in prompt or "usb_connector" in verified)
+    if re.fullmatch(r"(?:需要连接的)?(?:UART设备|目标端|目标板|MCU)(?:使用|的)(?:什么|哪种)(?:信号|逻辑)?电平"
+                    r"(?:[？?，,]如果不清楚[，,](?:可以|请)提供设备型号)?", prompt, re.I):
+        return "target_io_voltage_v" in verified
+    return False
+
+
+def _explicit_label_value(sources, pattern, fact):
+    """One message can answer several distinct questions, but not ambiguously."""
+    for source in sources:
+        if source["kind"] != "user_text" or source["start"] != 0:
+            continue
+        quote = source["quote"]
+        if re.search(r"[?？]|如果|例如|假设|暂定|可能|不确定|建议|不要|并非|不是", quote):
+            continue
+        parts = [s.strip() for s in re.split(r"[,，;；。\n]", quote) if re.search(pattern, s)]
+        if parts and all(re.fullmatch(fact, part) for part in parts):
+            return True
+    return False
+
+
 def redundant_suggestions(revision, assessment):
     """Identify redundant optional suggestions without changing any snapshot."""
     from comm_board_agent.requirements.analysis import _CANDIDATE_REASON_PREFIX
@@ -545,6 +586,13 @@ def redundant_suggestions(revision, assessment):
     verified = {i["requirement_key"] for i in revision["items"]
                 if i.get("package_id") == "usb-uart-minimum" and i["status"] == "user_stated"
                 and i["value"] is not None} - unavailable
+    sources = [*revision.get("goal_source", []),
+               *(s for d in revision.get("domain_context", {}).get("domains", []) for s in d["sources"]),
+               *(s for i in revision["items"] if i.get("requirement_key") in verified for s in i["sources"])]
+    endpoint_evidence = " ".join(s["quote"] for s in sources if s["kind"] == "user_text"
+                                 and not re.search(r"[?？]|是否|不确定|例如|假如|如果|不要|不是", s["quote"]))
+    endpoints_known = (re.search(r"电脑|计算机|主机|\bPC\b", endpoint_evidence, re.I)
+                       and re.search(r"MCU|STM32|单片机|开发板", endpoint_evidence, re.I))
     seen = set()
     redundant = set()
     for q in sorted(revision["questions"], key=lambda q: q["created_at"]):
@@ -568,15 +616,10 @@ def redundant_suggestions(revision, assessment):
                         or q["affected_item_ids"] not in ([], [item["item_id"]])):
                     continue
                 fact = pattern + re.escape(str(item["value"])) + r"\s*" + re.escape(item["unit"]) + r"[。.]?"
-                if any(s["kind"] == "user_text" and s["start"] == 0
-                       and re.fullmatch(fact, s["quote"].strip()) for s in item["sources"]):
+                if _explicit_label_value(item["sources"], pattern, fact):
                     redundant.add(q["question_id"])
-        if "design_function" not in verified or q["affected_item_ids"]:
-            continue
-        if re.fullmatch(r"(?:这个)?(?:UART\s*)?转接板(?:具体|需要)?在什么接口或设备之间转换"
-                        r"(?:？请明确两端接口及信号类型)?", prompt, re.I):
-            if "信号" not in prompt or "uart_signals" in verified:
-                redundant.add(q["question_id"])
+        if not q["affected_item_ids"] and _settled_interface_question(prompt, verified, endpoints_known):
+            redundant.add(q["question_id"])
     return redundant
 
 
@@ -618,7 +661,6 @@ def sync_domain_questions(revision: dict[str, Any], inputs: dict[str, dict[str, 
 
 
 _NAMED_ANSWERS = {
-    "uart_framing": {"8n1": "8N1"},
     "channel_count": {"一路": "1", "两路": "2", "1路": "1", "2路": "2"},
     "target_power_enabled": {"不给目标板供电": "false", "不向目标板供电": "false", "给目标板供电": "true"},
     "target_other_power": {"目标板无其他电源": "absent", "目标板没有其他电源": "absent"},
@@ -630,7 +672,10 @@ _NAMED_ANSWERS = {
 
 
 def named_answer(key: str, raw: str) -> str | None:
-    return _NAMED_ANSWERS.get(key, {}).get(raw.strip().rstrip("。").casefold().replace(" ", ""))
+    token = raw.strip().rstrip("。").casefold().replace(" ", "")
+    if key == "uart_framing" and re.fullmatch(r"[5-9][neo](?:1|1\.5|2)", token):
+        return token.upper()
+    return _NAMED_ANSWERS.get(key, {}).get(token)
 
 
 def parse_domain_answer(question: dict[str, Any], raw_text: str, inputs: dict[str, dict[str, Any]]) -> tuple[Any, str | None]:
@@ -696,9 +741,14 @@ def merge_domain_answer(revision: dict[str, Any], question: dict[str, Any], sour
     existing = next((item for item in revision["items"] if item.get("package_id") == info["package_id"]
                      and item.get("requirement_key") == info["requirement_key"] and item["status"] != "withdrawn"), None)
     sources = [source, *([dict(UNIT_RULE_SOURCE)] if converted else [])]
+    evidence_only = (existing is not None and existing["status"] == "user_stated" and existing["priority"] == "must"
+                     and existing["impact_scope"] == [info["domain_key"]] and existing["unit"] == unit
+                     and type(existing["value"]) is type(value) and normalized_field_value(field, existing["value"]) == value)
     if existing:
-        existing.update(value=value, unit=unit, status="user_stated", priority="must", sources=sources,
-                        content=info["requirement_key"] + ": " + source["quote"])
+        existing["sources"] = sources
+        if not evidence_only:
+            existing.update(value=value, unit=unit, status="user_stated", priority="must",
+                            content=info["requirement_key"] + ": " + source["quote"])
         item = existing
     else:
         item = {"item_id": uuid4().hex, "revision_id": revision["revision_id"], "project_id": revision["project_id"],
@@ -711,7 +761,8 @@ def merge_domain_answer(revision: dict[str, Any], question: dict[str, Any], sour
     domain = next(d for d in revision["domain_context"]["domains"] if d["domain_key"] == info["domain_key"])
     domain["scope_item_ids"] = sorted(set(domain["scope_item_ids"]) | {item["item_id"]})
     criteria, changed, _ = apply_criteria([], previous, revision["items"], inputs, source["input_id"],
-                                        revision["revision_id"], revision["project_id"], now, [item["item_id"]])
+                                        revision["revision_id"], revision["project_id"], now, [item["item_id"]],
+                                        evidence_only={item["item_id"]} if evidence_only else set())
     revision["acceptance_criteria"] = criteria
     revision["changed_item_ids"] = sorted(changed | {item["item_id"]})
     revision["items"].sort(key=lambda record: record["item_id"])

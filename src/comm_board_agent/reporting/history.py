@@ -13,11 +13,22 @@ def history_entries(store: ProjectStore, project_id: str) -> list[dict[str, Any]
         kind = event["event_type"]
         payload = event["payload"]
         detail: dict[str, Any]
-        if kind == "local_reply":
+        if kind == "design_review" and payload.get("action") == "audit":
+            kind = "design_advisor"
+        if kind == "design_advisor":
+            detail = {"usage":payload.get("usage",{}),"model":payload.get("model",""),"action":payload["action"]}
+        elif kind == "consultation":
+            detail = {key: payload[key] for key in ("question", "text", "usage")}
+            detail["model"] = payload.get("model", "")
+        elif kind == "preliminary_plan" and "usage" in payload:
+            detail = {"usage": payload["usage"], "model": payload.get("model"), "grouped": payload.get("grouped", False)}
+        elif kind == "local_reply":
             detail = {"text": payload["text"]}
         elif kind == "user_prompt":
             detail = {"text": payload.get("prompt", "")}
         elif kind == "model_response":
+            if payload.get("local_dispatch"):
+                continue
             messages = []
             calls = []
             for item in payload.get("output", []):

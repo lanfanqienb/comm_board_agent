@@ -12,6 +12,8 @@ from comm_board_agent.requirements.assumptions import assumption_digest
 from comm_board_agent.requirements.domains import assess_domains, parse_domain_answer
 from comm_board_agent.requirements.packages import DOMAIN_PACKAGES
 from comm_board_agent.requirements.identity import local_os_identity
+from comm_board_agent.requirements.followup import answer_states
+from comm_board_agent.requirements.planning import assess_planning
 from comm_board_agent.requirements.models import (
     RequirementAnalysisProposal, RequirementEntry, UsbUartPatch, UsbUartRequirements, summarize_requirements,
 )
@@ -158,7 +160,7 @@ class RequirementsService:
                                                 "version": package["version"]} for package in runtime_rows]
                                              if rules_pass else []) + ([{"kind": "manual_review", "review_id": latest_review["review_id"]}]
                                                                     if latest_review else [])
-        return {
+        result = {
             "ok": True, "project_id": project_id,
             "stage_status": "ERROR_RECOVERABLE" if errors else "ANALYZING" if pending else "NEEDS_CLARIFICATION" if unaccepted or blocking_questions or must_needs_clarification or missing_fields or field_errors or blocking_conflicts else "CONFIRMED" if record_confirmed else "READY_FOR_CONFIRMATION" if eligible else "DRAFT" if revision else "EMPTY",
             "recoverable_error_id": errors[0]["error_id"] if errors else None,
@@ -175,6 +177,7 @@ class RequirementsService:
             "assumption_digests": {a["assumption_id"]: assumption_digest(a, {item["input_id"]: item for item in inputs})
                                    for a in revision["assumptions"]} if revision else {},
             "inputs": inputs, "unprocessed_input_ids": pending,
+            "answer_states": answer_states(revision, field_errors, inputs),
             "open_question_ids": [q["question_id"] for q in revision["questions"] if q["status"] == "open"] if revision else [],
             "applied_rule_packages": revision["applied_rule_packages"] if revision else [],
             "available_rule_packages": [package.content() | {"package_digest": package.package_digest} for package in DOMAIN_PACKAGES.values()],
@@ -197,8 +200,19 @@ class RequirementsService:
                 "reasons": (["Current record and completeness evidence satisfy the independent design admission gates; no design work is performed here."]
                             if design_ready else ["Record confirmation and completeness evidence are separate; design admission requires both and all generic checks."]),
             },
+            "question_decisions": {q["question_id"]: pref["action"] for q in revision["questions"]
+                if q["status"] == "open" and (pref := view.get("question_preferences", {}).get(q["question_id"]))
+                and pref["action"] != "resume" and pref["revision_no"] <= revision["revision_no"]
+                and pref["digest"] == question_digest(revision, q["question_id"], {i["input_id"]: i for i in inputs})
+            } if revision else {},
             "computed_at": datetime.now(timezone.utc).isoformat(),
         }
+        # Compute only after formal admission. This advice must never feed it.
+        if revision:
+            from comm_board_agent.requirements.reconciliation import classify_notes
+            result["notes"] = classify_notes(result)
+        result["planning"] = assess_planning(result)
+        return result
 
     def precheck_requirements(self, revision_id: str) -> dict[str, Any]:
         """Pure read of the latest saved deterministic assessment."""
@@ -236,13 +250,13 @@ class RequirementsService:
 
     def confirm_revision(self, *, action_id: str, preview_id: str, revision_id: str,
                          revision_no: int, digest_algorithm: str, content_digest: str,
-                         channel: str = "cli") -> dict[str, Any]:
+                         channel: str = "cli", major: bool = False) -> dict[str, Any]:
         """Confirm exactly what the same OS actor previewed at the current revision."""
         try:
             return self.store.commit_revision_confirmation(self.project_id, local_os_identity(),
                 action_id=action_id, preview_id=preview_id, revision_id=revision_id,
                 revision_no=revision_no, digest_algorithm=digest_algorithm,
-                content_digest=content_digest, state_builder=self._state_from_view, channel=channel)
+                content_digest=content_digest, state_builder=self._state_from_view, channel=channel, major=major)
         except RequirementAnalysisError as exc:
             response = {"ok": False, "error": exc.code, "message": str(exc)}
             if exc.code == "stale_revision":

@@ -6,7 +6,7 @@ if not exist ".venv\Scripts\python.exe" (
     echo Please install the Python environment first. See README.md.
     goto failed
 )
-".venv\Scripts\python.exe" -c "import fastapi, uvicorn, websockets" >nul 2>&1
+".venv\Scripts\python.exe" -c "import fastapi, uvicorn, websockets, pypdf" >nul 2>&1
 if errorlevel 1 (
     echo Installing workspace dependencies...
     ".venv\Scripts\python.exe" -m pip install -e . || goto failed
